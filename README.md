@@ -1,15 +1,23 @@
 # ZackSSH
 
-**A fast, minimal SSH client TUI with programmable hotkey macros.**
+**A fast, minimal SSH client — a modern desktop app and a full-screen terminal UI sharing
+one configuration.**
 
-`zack` is a single Rust binary that puts your saved hosts one keystroke away, gives you a
-real full-screen terminal over SSH-2, and lets you bind function keys and chords to the
-commands you type all day. Themes are plain TOML files, hosts live in a readable
-`hosts.toml`, and nothing is hidden behind a cloud account.
+ZackSSH ships two front-ends over the same library and the same `hosts.toml`:
 
-Wide terminals (≥ 88 columns) get the Termius-style shell: a host sidebar on the left, a
+- **ZackSSH desktop** (`zack-app`) — a native GUI built on `egui`/`eframe`: a searchable
+  host sidebar, a host dashboard, session tabs and a real terminal, all in one window.
+- **ZackSSH-CLI** (`zack`) — the original full-screen terminal client, for when you live
+  in a terminal or are already working over SSH.
+
+Both put your saved hosts one keystroke away, give you a real full-screen terminal over
+SSH-2, and let you bind function keys and chords to the commands you type all day. Themes
+are plain TOML files, hosts live in a readable `hosts.toml`, and nothing is hidden behind a
+cloud account. **The CLI is installed alongside the app, so you always have both.**
+
+Here is the CLI shell on a wide terminal (≥ 88 columns) — a host sidebar on the left, a
 tab bar, the host dashboard or the live session in the middle, and a status bar at the
-bottom.
+bottom. See [Desktop app](#desktop-app) for the GUI.
 
 ```
   ◆ ZackSSH             v0.1  │  Home                                        Alt+T theme · ? help · Alt+Q quit
@@ -24,14 +32,14 @@ bottom.
      admin@nas.local:2222         admin@nas.local:2222                  │User     root                   │
   PW prod-web-1              PW  prod-web-1                   agent     │Port     22                     │
      deploy@203.0.113.10:22       deploy@203.0.113.10:22               │Auth     key: ~/.ssh/id_ed25519 │
-                                                                        │Theme    Global (Termius Dark)  │
+                                                                        │Theme    Global (Zack Dark)     │
                                                                         │Favorite ★ Yes                  │
                                                                         │                                │
                                                                         │  Enter  Connect                │
                                                                         │e edit · d delete · f favorite  │
                                                                         │n new · / search · ? help       │
  ────────────────────────────                                           ╰────────────────────────────────╯
-  Theme Termius Dark    Alt+T
+  Theme Zack Dark       Alt+T
    n  New host         ? Help
 ```
 
@@ -39,7 +47,7 @@ Narrower terminals (fewer than 88 columns) fall back to the compact full-width h
 and terminal, so the same keys work everywhere.
 
 ```
-ZackSSH                                                             theme: Termius Dark
+ZackSSH                                                             theme: Zack Dark
 / Search hosts… (press /)                                                3/3 hosts
 ────────────────────────────────────────────────────────────────────────────────────
 ★ homelab          root@192.168.1.50:22   [key: ~/.ssh/id_ed25519]
@@ -53,8 +61,13 @@ Enter connect · n new · e edit · d delete · f favorite · / search · Alt+T 
 
 ## Features
 
-- **A real host dashboard.** On terminals ≥ 88 columns the start screen is a
-  Termius-style shell: a searchable host sidebar, host cards with the selected host's
+- **A native desktop app.** `zack-app` is a real GPU-rendered window, not a terminal
+  wrapper: a searchable host sidebar, a host-card dashboard with per-host details, session
+  tabs, toasts and modals. It reuses the same SSH engine, terminal emulator and config as
+  the CLI, so a host added in either front-end appears in the other. The UI is fast, with a
+  few quick animations, and every surface is derived from the active theme.
+- **A real host dashboard (CLI).** On terminals ≥ 88 columns the start screen is a
+  modern shell: a searchable host sidebar, host cards with the selected host's
   details beside them, a tab bar and a status bar. Narrower terminals get the compact
   full-width list. Favorites sort first, and add / edit / delete / favorite happen right
   in the UI. Changes are saved atomically to `hosts.toml`.
@@ -67,7 +80,7 @@ Enter connect · n new · e edit · d delete · f favorite · / search · Alt+T 
   a passphrase) → interactive password prompt. Secrets are never logged.
 - **Programmable hotkey macros.** Keys are matched against `macros.toml` *before* they are
   forwarded to the shell. Defaults: `F1` git status, `F2` history, `F3` clear.
-- **Themes:** three built-ins (`termius-dark`, `dracula`, `solarized-dark`) plus your own
+- **Themes:** three built-ins (`zack-dark`, `dracula`, `solarized-dark`) plus your own
   TOML files, switchable at runtime with `Alt+T`.
 - **Clear, non-destructive errors.** Problems are shown in the status bar or in a dialog,
   never by crashing the terminal; a panic hook restores the terminal before printing.
@@ -80,29 +93,35 @@ cloud sync.
 ## Install
 
 Requirements: Rust **1.89 or newer** (edition 2024; developed with 1.100.1), a POSIX or
-Windows terminal with ANSI support, and an OpenSSH-compatible `ssh-agent` for agent auth.
+Windows terminal with ANSI support for the CLI, and an OpenSSH-compatible `ssh-agent` for
+agent auth. The desktop app needs a GPU with OpenGL 3.2+ (it falls back to software GL
+where the driver allows it).
 
 ```sh
-# from this repository
+# from this repository — builds both front-ends
 cargo build --release
-./target/release/zack          # zack.exe on Windows
+./target/release/zack-app      # the desktop app (zack-app.exe on Windows)
+./target/release/zack          # ZackSSH-CLI (zack.exe on Windows)
 
-# or install into ~/.cargo/bin
+# or install the CLI into ~/.cargo/bin
 cargo install --path .
 ```
 
-A prebuilt Windows x86-64 release binary is checked in at
-[`dist/zack.exe`](dist/zack.exe) — copy it anywhere on your `PATH` and run `zack`.
+A prebuilt Windows x86-64 release is checked in: [`dist/zack-app.exe`](dist/zack-app.exe)
+for the desktop app and [`dist/zack.exe`](dist/zack.exe) for the CLI. Copy them anywhere on
+your `PATH` and run `zack-app` or `zack`. **Installing the app always ships the CLI next to
+it**, so a single download gives you both.
 
-Development checks:
+Development checks (the workspace covers both crates):
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-The crate is `zackssh`; the installed binary is **`zack`**.
+The library crate is `zackssh`; the binaries are **`zack-app`** (desktop) and **`zack`**
+(CLI).
 
 ---
 
@@ -139,6 +158,36 @@ First run creates the configuration directory and writes starter `hosts.toml`,
 
 `ZACKSSH_CONFIG_DIR` is honoured when `--config-dir` is not given. Errors in the argument
 or configuration are printed before the terminal is touched.
+
+### Desktop app
+
+`zack-app` (or `zack-app.exe` on Windows) opens the GUI. It reads and writes the same
+configuration directory as the CLI, so hosts, themes and settings are shared between the
+two.
+
+```sh
+zack-app                       # open the desktop app
+zack-app --config-dir <DIR>    # use a specific configuration directory
+```
+
+The window has three parts:
+
+- a **host sidebar** on the left, with live search, favourites first and a **New host**
+  button;
+- the **main area** — a host-card dashboard with the selected host's details when no
+  session is open, or one tab per session showing the live terminal;
+- a **status bar** at the bottom with the active session's state plus font-size and theme
+  controls.
+
+**Using it:** click a card (or press **Connect** in the details panel) to open a session;
+double-click a host in the sidebar to connect straight away. **Edit**, **Delete** and the
+favourite star live in the details panel. Authentication prompts (passphrase or password)
+appear as a modal with a masked field. When a session ends, **Reconnect** re-opens it with
+the same host and size, or **Close tab** dismisses it. The theme button in the status bar
+cycles built-in and custom themes and saves the choice globally.
+
+The app never blocks on network I/O: every session runs on a Tokio runtime and streams
+events back to the UI thread, so the window stays responsive while connecting.
 
 ---
 
@@ -240,7 +289,7 @@ actions = []                  # matched, does nothing, key is not forwarded
 
 ### Themes
 
-Built-in themes (embedded in the binary): `termius-dark` (default), `dracula`,
+Built-in themes (embedded in the binary): `zack-dark` (default), `dracula`,
 `solarized-dark`. Themes are identified by their **id**: the built-in name, or the file
 stem for custom themes (`themes/nord.toml` → id `nord`). A custom theme whose stem matches
 a built-in id replaces that built-in.
@@ -275,7 +324,7 @@ ui_warning = "#ffcb6b"
 ```
 
 **Theme resolution order:** active session override (`Alt+T` while connected) → host
-`theme` override → global `config.toml` `theme` → default (`termius-dark`). Unknown ids
+`theme` override → global `config.toml` `theme` → default (`zack-dark`). Unknown ids
 fall back down this chain. Files in `themes/` that fail to parse are skipped with a
 warning naming the file.
 
@@ -288,7 +337,7 @@ changes in memory and the status bar reports `Theme: <name> (not saved: <error>)
 ### `config.toml`
 
 ```toml
-theme = "termius-dark"
+theme = "zack-dark"
 ```
 
 Only `theme` is recognised; anything else is rejected. A missing file means defaults.
@@ -317,7 +366,7 @@ XON/XOFF work normally) and sent to the remote PTY.
 
 ### Host list (`Alt+C` in a session, or when `zack` starts)
 
-On wide terminals the same actions drive the Termius-style shell: the sidebar lists
+On wide terminals the same actions drive the modern shell: the sidebar lists
 favorites and hosts, the dashboard shows cards for the filtered list and a details panel
 for the selected host, and `Enter` in the details panel connects. The keys below are
 identical in the compact layout.
@@ -438,8 +487,9 @@ When the connection fails or closes, a dialog shows the title (`Session ended` o
 
 ## Testing status
 
-All green with `cargo test`, `cargo clippy --all-targets -- -D warnings` and
-`cargo fmt --all -- --check`. The suite is grouped by the property it protects:
+All green with `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D
+warnings` and `cargo fmt --all -- --check`. The suite is grouped by the property it
+protects:
 
 - **Functionality** — the SSH client task against an in-process `russh` mock server
   (`tests/ssh_integration.rs`): the agent-less key auth chain and password fallback,
@@ -451,9 +501,13 @@ All green with `cargo test`, `cargo clippy --all-targets -- -D warnings` and
   parsing, xterm key encoding, the `vt100` emulator/renderer and logging.
 - **Usability** — layout and interaction tests: the responsive wide/compact geometry
   including the exact `WIDE_MIN_WIDTH = 88` boundary and tiny-size clamping, the
-  Termius-style dashboard / sidebar / tab bar / status bar, first-run onboarding on an
+  modern dashboard / sidebar / tab bar / status bar, first-run onboarding on an
   empty host list, live search filtering, inline host-editor validation, help-overlay
   contents, transient status messages and resize handling.
+- **Desktop app** — unit tests for the GUI cover key encoding for the embedded terminal
+  (`Ctrl` letters, arrows, function keys, `Alt` prefixing) and the palette derivation
+  from a theme. The app is otherwise exercised by compilation and by code review; it has
+  no headless rendering tests in v0.1.
 - **Security** — auth prompts mask input and never render the secret
   (`auth_prompts_mask_input_and_report_secrets`); a rejected password is never echoed
   into a prompt or failure message (`failed_password_auth_never_echoes_the_secret`);
@@ -497,7 +551,8 @@ Known limitations:
 - Rotating logs and a `log` configuration key.
 - More macro actions (delay, literal key chords, macro variables) and action chaining.
 - Per-host environment / startup command and jump-host (ProxyJump) support.
-- Session tabs or split panes; optional mouse wheel scrolling.
+- Split panes, and optional mouse-wheel scrolling in the CLI terminal.
+- Desktop app: drag-and-drop host reordering, per-session split panes and a command palette.
 - Import hosts from `~/.ssh/config`; optional `known_hosts` update on first connect.
 - SFTP side panel, port-forward manager, and a plugin API for custom actions.
 
@@ -507,7 +562,17 @@ Known limitations:
 
 Design choices made while building v0.1, and why:
 
-- **Termius-style responsive shell.** The UI has two layouts rather than one, switched at
+- **Desktop app on `egui`/`eframe`.** The GUI is a separate workspace crate (`zack-app`)
+  built on the same `zackssh` library, using `egui`/`eframe` with the `glow` backend rather
+  than a web view or a TUI hosted in a window. It is a native, GPU-rendered window: no
+  bundled browser, a small binary and instant startup, which matches the "fast, few
+  animations" goal. The app reuses `zackssh::config`, `zackssh::ssh` and
+  `zackssh::term::TerminalEmulator` unchanged, so the CLI and the GUI never drift, and the
+  CLI is kept and installed next to the app. Sessions run on a Tokio runtime behind an
+  event channel; the UI thread only drains events and never touches the network.
+  `ratatui` is pulled into the app solely to name `ratatui::style::Color` when converting a
+  theme to egui colors, so theme files stay single-sourced.
+- **Responsive wide shell.** The UI has two layouts rather than one, switched at
   `WIDE_MIN_WIDTH = 88` columns. Wide terminals get a 30-column host sidebar, a one-column
   divider, a one-row tab bar, the dashboard or terminal in the middle and a one-row status
   bar at the bottom of the main area; narrower terminals fall back to the original
