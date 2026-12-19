@@ -1,3 +1,8 @@
+[workspace]
+members = ["zack-app"]
+default-members = [".", "zack-app"]
+resolver = "3"
+
 [package]
 name = "zackssh"
 version = "0.1.0"

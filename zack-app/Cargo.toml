@@ -1,0 +1,21 @@
+[package]
+name = "zack-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "ZackSSH — a fast, modern desktop SSH client"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "zack-app"
+path = "src/main.rs"
+
+[dependencies]
+zackssh = { path = ".." }
+anyhow = "1.0"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+ratatui = "0.30"
+tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "net", "macros", "io-util"] }
+tracing = "0.1"
+vt100 = "0.18"
