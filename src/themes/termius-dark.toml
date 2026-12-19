@@ -1,0 +1,35 @@
+name = "Termius Dark"
+fg = "#d8dee9"
+bg = "#161821"
+cursor = "#7aa2f7"
+accent = "#7aa2f7"
+
+palette = [
+  "#1b1e2b",
+  "#f07178",
+  "#c3e88d",
+  "#ffcb6b",
+  "#82aaff",
+  "#c792ea",
+  "#89ddff",
+  "#d8dee9",
+  "#3b4055",
+  "#ff8b92",
+  "#d5f0a3",
+  "#ffe0a3",
+  "#9bb8ff",
+  "#dbb3f5",
+  "#a6e9ff",
+  "#ffffff",
+]
+
+ui_bg = "#1b1e2b"
+ui_fg = "#c8d0e0"
+ui_dim = "#6b7394"
+ui_accent = "#7aa2f7"
+ui_border = "#343a55"
+ui_selection_bg = "#2e3a5c"
+ui_selection_fg = "#ffffff"
+ui_error = "#f07178"
+ui_success = "#c3e88d"
+ui_warning = "#ffcb6b"

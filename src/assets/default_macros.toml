@@ -1,0 +1,24 @@
+# ZackSSH hotkey macros — evaluated before keys are forwarded to the shell.
+#
+# Each [[macros]] entry binds one key (crossterm-compatible syntax such as
+# "F3", "Ctrl+Shift+R" or "Alt+1") to a list of actions. The `send` action
+# types `text`; set `newline = true` to press Enter afterwards.
+#
+# Hotkey macros apply only while the terminal pane has focus. Built-in app
+# shortcuts use Alt (Alt+Q quit, Alt+C host list, Alt+T theme), and macros are
+# matched first — bind Alt+… in this file if you want to override them.
+
+[[macros]]
+key = "F1"
+label = "git status"
+actions = [ { type = "send", text = "git status --short --branch", newline = true } ]
+
+[[macros]]
+key = "F2"
+label = "history"
+actions = [ { type = "send", text = "history | tail -20", newline = true } ]
+
+[[macros]]
+key = "F3"
+label = "clear"
+actions = [ { type = "send", text = "clear", newline = true } ]

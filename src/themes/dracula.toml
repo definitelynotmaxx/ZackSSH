@@ -1,0 +1,35 @@
+name = "Dracula"
+fg = "#f8f8f2"
+bg = "#282a36"
+cursor = "#ff79c6"
+accent = "#ff79c6"
+
+palette = [
+  "#21222c",
+  "#ff5555",
+  "#50fa7b",
+  "#f1fa8c",
+  "#bd93f9",
+  "#ff79c6",
+  "#8be9fd",
+  "#f8f8f2",
+  "#6272a4",
+  "#ff6e6e",
+  "#69ff94",
+  "#ffffa5",
+  "#d6acff",
+  "#ff92df",
+  "#a4ffff",
+  "#ffffff",
+]
+
+ui_bg = "#21222c"
+ui_fg = "#f8f8f2"
+ui_dim = "#6272a4"
+ui_accent = "#bd93f9"
+ui_border = "#44475a"
+ui_selection_bg = "#44475a"
+ui_selection_fg = "#f8f8f2"
+ui_error = "#ff5555"
+ui_success = "#50fa7b"
+ui_warning = "#f1fa8c"

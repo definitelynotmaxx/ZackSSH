@@ -1,0 +1,46 @@
+[package]
+name = "zackssh"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "ZackSSH — a fast, minimal SSH client TUI with programmable hotkey macros"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/example/zackssh"
+readme = "README.md"
+keywords = ["ssh", "tui", "terminal", "ratatui"]
+categories = ["command-line-utilities", "ssh"]
+
+[lib]
+name = "zackssh"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zack"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive", "env"] }
+crossterm = "0.29"
+dirs = "7.0"
+ratatui = "0.30"
+russh = "0.66"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "net", "time", "sync", "io-util"] }
+toml = "1.2"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tui-term = "0.3"
+unicode-width = "0.2"
+vt100 = "0.18"
+
+[dev-dependencies]
+portable-pty = "0.9"
+tempfile = "3.27"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
