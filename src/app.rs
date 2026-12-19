@@ -474,18 +474,13 @@ impl App {
         self.spawn_session(config, host.theme.clone());
     }
 
-    fn terminal_rows(&self) -> u16 {
-        self.rows.saturating_sub(1).max(1)
-    }
-
     fn spawn_session(&mut self, config: SessionConfig, host_theme: Option<String>) {
         if let Some(previous) = self.session.take() {
             let _ = previous.disconnect();
         }
         let id = self.next_session_id;
         self.next_session_id = self.next_session_id.checked_add(1).unwrap_or(1);
-        let cols = self.cols.max(1);
-        let rows = self.terminal_rows();
+        let (cols, rows) = crate::ui::layout::terminal_viewport(self.cols, self.rows);
 
         #[cfg(test)]
         let session = if self.test_sessions_enabled {
@@ -655,14 +650,14 @@ impl App {
         }
         self.cols = cols;
         self.rows = rows;
-        let term_rows = rows.saturating_sub(1).max(1);
+        let (term_cols, term_rows) = crate::ui::layout::terminal_viewport(cols, rows);
         if let Some(view) = self.terminal.as_mut() {
-            view.cols = cols;
+            view.cols = term_cols;
             view.rows = term_rows;
-            view.emulator.resize(term_rows, cols);
+            view.emulator.resize(term_rows, term_cols);
         }
         if let Some(session) = &self.session {
-            let _ = session.resize(cols, term_rows);
+            let _ = session.resize(term_cols, term_rows);
         }
     }
 
@@ -2445,7 +2440,7 @@ auth = { type = "password" }
         // Once the transient message expires the right side shows theme + macros.
         app.expire_status_at(Instant::now() + STATUS_TTL + Duration::from_millis(1));
         assert!(app.visible_message().is_none());
-        let rows = render_at(&mut app, 120, 24);
+        let rows = render_at(&mut app, 160, 24);
         let bar = &rows[23];
         assert!(bar.contains("homelab"), "{bar:?}");
         assert!(bar.contains("root@192.168.1.50:22"), "{bar:?}");
@@ -3036,7 +3031,7 @@ actions = [ { type = "send", text = "override", newline = true } ]
         assert_eq!(app.visible_message().unwrap().text, "Theme: Solarized Dark");
         // Once the status message expires the bar shows the new theme name.
         app.expire_status_at(Instant::now() + STATUS_TTL + Duration::from_millis(1));
-        let rows = render_at(&mut app, 120, 24);
+        let rows = render_at(&mut app, 160, 24);
         assert!(rows[23].contains("theme: Solarized Dark"), "{rows:#?}");
         assert!(rows[23].ends_with("F3 clear"), "{:?}", rows[23]);
 
@@ -3321,10 +3316,12 @@ theme = "does-not-exist"
         assert_eq!(view.emulator.dimensions(), (23, 80));
 
         app.handle_resize(100, 40);
-        assert_eq!(drain(&mut rx), vec![SessionCommand::Resize { cols: 100, rows: 39 }]);
+        // Wide layout: sidebar + divider take 31 columns, tab bar and status
+        // bar take one row each.
+        assert_eq!(drain(&mut rx), vec![SessionCommand::Resize { cols: 69, rows: 38 }]);
         let view = app.terminal.as_ref().unwrap();
-        assert_eq!((view.cols, view.rows), (100, 39));
-        assert_eq!(view.emulator.dimensions(), (39, 100));
+        assert_eq!((view.cols, view.rows), (69, 38));
+        assert_eq!(view.emulator.dimensions(), (38, 69));
         let rows = render_at(&mut app, 100, 40);
         assert!(rows[39].contains("homelab"), "{:?}", rows[39]);
 
@@ -3351,8 +3348,8 @@ theme = "does-not-exist"
 
         tap(&mut app, key(KeyCode::Enter));
         let view = app.terminal.as_ref().unwrap();
-        assert_eq!((view.cols, view.rows), (90, 29));
-        assert_eq!(view.emulator.dimensions(), (29, 90));
+        assert_eq!((view.cols, view.rows), (59, 28));
+        assert_eq!(view.emulator.dimensions(), (28, 59));
     }
 
     #[test]
@@ -3403,5 +3400,233 @@ theme = "does-not-exist"
             let rows = render_at(&mut app, width, height);
             assert_eq!(rows.len(), usize::from(height));
         }
+    }
+
+    // ----- wide (Termius-style) layout ------------------------------------
+
+    #[test]
+    fn wide_host_list_renders_sidebar_dashboard_tabbar_and_details() {
+        let (_dir, mut app) = test_app_with(120, 32, HOSTS, None);
+        let rows = render_at(&mut app, 120, 32);
+
+        // Tab bar: brand on the left, active Home pill, shortcuts on the right.
+        assert!(rows[0].contains("◆ ZackSSH"), "{:?}", rows[0]);
+        assert!(rows[0].contains("v0.1"), "{:?}", rows[0]);
+        assert!(rows[0].contains(" Home "), "{:?}", rows[0]);
+        assert!(rows[0].contains("Alt+T theme"), "{:?}", rows[0]);
+        assert!(rows[0].contains("? help"), "{:?}", rows[0]);
+        assert!(rows[0].contains("Alt+Q quit"), "{:?}", rows[0]);
+        // The divider column separates the 30-column sidebar from the main area.
+        assert_eq!(rows[0].chars().nth(30), Some('│'), "{:?}", rows[0]);
+        assert_eq!(rows[5].chars().nth(30), Some('│'), "{:?}", rows[5]);
+
+        // Sidebar: search field and favorites/hosts sections with counts.
+        assert!(rows[2].starts_with("  / Search hosts…"), "{:?}", rows[2]);
+        let sidebar: String = rows
+            .iter()
+            .map(|row| format!("{}\n", row.chars().take(30).collect::<String>()))
+            .collect();
+        assert!(sidebar.contains("FAVORITES"), "{sidebar}");
+        assert!(sidebar.contains("HOSTS"), "{sidebar}");
+        assert!(sidebar.contains("H homelab"), "{sidebar}");
+        assert!(sidebar.contains("N nas"), "{sidebar}");
+        assert!(sidebar.contains("PW prod-web-1"), "{sidebar}");
+        // The selected host row has the accent bar on the left and a star.
+        assert!(rows[5].starts_with('▌'), "{:?}", rows[5]);
+        assert!(rows[5].contains("★"), "{:?}", rows[5]);
+        // Sidebar footer: theme and primary action.
+        assert!(rows[31].contains("n  New host"), "{:?}", rows[31]);
+        assert!(rows[31].contains("? Help"), "{:?}", rows[31]);
+        assert!(rows[30].contains("Theme Termius Dark"), "{:?}", rows[30]);
+        assert!(rows[30].contains("Alt+T"), "{:?}", rows[30]);
+
+        // Dashboard header and host cards.
+        assert!(rows[2].contains("Hosts"), "{:?}", rows[2]);
+        assert!(rows[2].contains("3 of 3 hosts"), "{:?}", rows[2]);
+        assert!(rows[3].contains("Select a host and press Enter to connect."), "{:?}", rows[3]);
+        assert!(rows[5].contains("homelab"), "{:?}", rows[5]);
+        assert!(rows[5].contains("key"), "{:?}", rows[5]);
+        assert!(rows[6].contains("root@192.168.1.50:22"), "{:?}", rows[6]);
+
+        // Details panel for the selected host.
+        assert!(rows[5].contains("╭ Host"), "{:?}", rows[5]);
+        let main: String = rows
+            .iter()
+            .map(|row| format!("{}\n", row.chars().skip(31).collect::<String>()))
+            .collect();
+        for expected in [
+            "Address",
+            "192.168.1.50",
+            "User",
+            "root",
+            "Port",
+            "22",
+            "Auth",
+            "Theme",
+            "Favorite",
+            "Enter  Connect",
+            "e edit · d delete · f favorite",
+            "n new · / search · ? help",
+        ] {
+            assert!(main.contains(expected), "missing {expected:?} in dashboard:\n{main}");
+        }
+        assert!(main.contains("deploy@203.0.113.10:22"), "{main}");
+    }
+
+    #[test]
+    fn wide_terminal_keeps_sidebar_tabbar_and_status_bar() {
+        let (_dir, mut app) = test_app_with(120, 32, HOSTS, None);
+        let (id, _rx) = connect_ready(&mut app, "homelab");
+        let view = app.terminal.as_ref().unwrap();
+        assert_eq!((view.cols, view.rows), (89, 30));
+        assert_eq!(view.emulator.dimensions(), (30, 89));
+
+        app.handle_session_event(id, SshEvent::Data(b"hello from the shell\r\n$ ".to_vec()));
+        let rows = render_at(&mut app, 120, 32);
+
+        // Tab bar: Home is inactive, the live session tab is filled.
+        assert!(rows[0].contains(" Home "), "{:?}", rows[0]);
+        assert!(rows[0].contains("● homelab"), "{:?}", rows[0]);
+        assert!(rows[0].contains("Alt+C hosts"), "{:?}", rows[0]);
+        assert!(rows[0].contains("Alt+Q quit"), "{:?}", rows[0]);
+
+        // Sidebar stays visible and marks the connected host with a green dot.
+        let sidebar_row: String = rows[5].chars().take(30).collect();
+        assert!(sidebar_row.contains("homelab"), "{sidebar_row:?}");
+        assert!(sidebar_row.contains("★"), "{sidebar_row:?}");
+        assert!(sidebar_row.contains("●"), "{sidebar_row:?}");
+
+        // Terminal content starts right of the divider, below the tab bar.
+        let content_row1: String = rows[1].chars().skip(31).collect();
+        let content_row2: String = rows[2].chars().skip(31).collect();
+        assert_eq!(content_row1, "hello from the shell");
+        assert!(content_row2.starts_with("$ "), "{content_row2:?}");
+        assert!(rows[1].chars().take(30).all(|ch| ch == ' '), "{:?}", rows[1]);
+        assert_eq!(rows[1].chars().nth(30), Some('│'), "{:?}", rows[1]);
+        assert!(rows[1].starts_with(&format!("{}│hello from the shell", " ".repeat(30))));
+
+        // Status bar at the bottom of the main area.
+        let status: String = rows[31].chars().skip(31).collect();
+        assert!(status.contains('●'), "{status:?}");
+        assert!(status.contains("homelab"), "{status:?}");
+        assert!(status.contains("root@192.168.1.50:22"), "{status:?}");
+        assert!(status.contains("connected"), "{status:?}");
+        assert!(status.contains("Connected to root@192.168.1.50:22."), "{status:?}");
+        // ... while the sidebar footer is still on the left of the same row.
+        assert!(rows[31].contains("n  New host"), "{:?}", rows[31]);
+
+        // Leaving the terminal returns to the wide dashboard.
+        tap(&mut app, alt('c'));
+        let rows = render_at(&mut app, 120, 32);
+        assert!(rows[0].contains(" Home "), "{:?}", rows[0]);
+        assert!(!rows[0].contains("● homelab"), "{:?}", rows[0]);
+        assert!(rows[2].contains("Hosts"), "{:?}", rows[2]);
+    }
+
+    #[test]
+    fn wide_search_filters_sidebar_and_dashboard() {
+        let (_dir, mut app) = test_app_with(120, 32, HOSTS, None);
+        tap(&mut app, key(KeyCode::Char('/')));
+        assert!(app.search_focus);
+        type_text(&mut app, "web");
+        assert_eq!(app.host_query, "web");
+        let rows = render_at(&mut app, 120, 32);
+        let text = rows.join("\n");
+        assert!(rows[2].contains("/ web"), "{:?}", rows[2]);
+        assert!(rows[2].contains("Hosts  / web"), "{:?}", rows[2]);
+        assert!(rows[2].contains("1 of 3 hosts"), "{:?}", rows[2]);
+        assert!(rows[3].contains("Type to filter"), "{:?}", rows[3]);
+        assert!(rows[5].contains("prod-web-1"), "{:?}", rows[5]);
+        assert!(rows[5].contains("agent"), "{:?}", rows[5]);
+        assert!(text.matches("prod-web-1").count() >= 3, "{text}");
+        assert!(!text.contains("homelab"), "{text}");
+        assert!(!text.contains("nas"), "{text}");
+
+        // A query without matches shows empty states in both panes.
+        type_text(&mut app, "zzz");
+        let rows = render_at(&mut app, 120, 32);
+        let text = rows.join("\n");
+        assert!(rows[2].contains("/ webzzz"), "{:?}", rows[2]);
+        assert!(rows[2].contains("0 of 3 hosts"), "{:?}", rows[2]);
+        assert!(text.contains("No hosts match your search."), "{text}");
+        assert!(text.contains("Press Esc to clear the filter."), "{text}");
+
+        // Esc clears the filter and closes search focus.
+        tap(&mut app, key(KeyCode::Esc));
+        assert!(!app.search_focus);
+        assert!(app.host_query.is_empty());
+        let rows = render_at(&mut app, 120, 32);
+        assert!(rows[2].contains("3 of 3 hosts"), "{:?}", rows[2]);
+    }
+
+    #[test]
+    fn wide_chrome_uses_derived_surfaces() {
+        let (_dir, mut app) = test_app_with(120, 32, HOSTS, None);
+        let theme = app.theme().clone();
+        let backend = TestBackend::new(120, 32);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let completed = terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = completed.buffer;
+        let ui = &theme.ui;
+
+        // Sidebar and tab bar sit on darker surfaces than the page.
+        assert_eq!(buffer.cell((0, 0)).unwrap().bg, crate::ui::sidebar_bg(ui));
+        assert_eq!(buffer.cell((5, 10)).unwrap().bg, crate::ui::sidebar_bg(ui));
+        assert_eq!(buffer.cell((60, 0)).unwrap().bg, crate::ui::chrome_bg(ui));
+        // Unselected host cards use the raised panel surface.
+        assert_eq!(buffer.cell((60, 8)).unwrap().bg, crate::ui::panel_bg(ui));
+        // Dialog surfaces are raised above the page background.
+        assert_ne!(crate::ui::dialog_bg(ui), ui.bg);
+        assert_ne!(crate::ui::sidebar_bg(ui), ui.bg);
+        assert_ne!(crate::ui::chrome_bg(ui), ui.bg);
+    }
+
+    #[test]
+    fn wide_empty_state_offers_onboarding() {
+        let (_dir, mut app) = test_app_with(120, 32, "", None);
+        let rows = render_at(&mut app, 120, 32);
+        let text = rows.join("\n");
+        assert!(rows[0].contains("◆ ZackSSH"), "{:?}", rows[0]);
+        assert!(text.contains("No hosts yet."), "{text}");
+        assert!(text.contains("Press n to add your first host"), "{text}");
+        assert!(text.contains("n New host"), "{text}");
+        assert!(rows[2].contains("0 of 0 hosts"), "{:?}", rows[2]);
+    }
+
+    #[test]
+    fn wide_layout_survives_tiny_sizes_and_resize_boundaries() {
+        let (_dir, mut app) = test_app_with(120, 32, HOSTS, None);
+        for (width, height) in
+            [(88, 1), (88, 2), (88, 3), (88, 4), (88, 24), (89, 24), (300, 5), (300, 1), (120, 32)]
+        {
+            let rows = render_at(&mut app, width, height);
+            assert_eq!(rows.len(), usize::from(height), "size {width}x{height}");
+        }
+        // Overlays also survive wide and very short sizes.
+        for overlay in [Overlay::Help, Overlay::ConfirmDelete { name: "nas".into() }] {
+            app.overlay = Some(overlay);
+            for (width, height) in [(88, 1), (88, 3), (120, 32), (300, 5)] {
+                let rows = render_at(&mut app, width, height);
+                assert_eq!(rows.len(), usize::from(height), "size {width}x{height}");
+            }
+        }
+        app.overlay = None;
+
+        // Cross the breakpoint while connected: the emulator follows the
+        // wide and compact viewports.
+        let (_id, mut rx) = connect_ready(&mut app, "homelab");
+        assert!(drain(&mut rx).is_empty());
+        app.handle_resize(87, 24);
+        assert_eq!(drain(&mut rx), vec![SessionCommand::Resize { cols: 87, rows: 23 }]);
+        let view = app.terminal.as_ref().unwrap();
+        assert_eq!((view.cols, view.rows), (87, 23));
+        assert_eq!(view.emulator.dimensions(), (23, 87));
+        let rows = render_at(&mut app, 87, 24);
+        assert!(rows[23].contains("homelab"), "{:?}", rows[23]);
+        assert!(!rows[0].contains("ZackSSH"), "compact terminal has no sidebar/tab bar");
+        app.handle_resize(88, 24);
+        assert_eq!(drain(&mut rx), vec![SessionCommand::Resize { cols: 57, rows: 22 }]);
+        let view = app.terminal.as_ref().unwrap();
+        assert_eq!(view.emulator.dimensions(), (22, 57));
     }
 }

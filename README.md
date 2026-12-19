@@ -7,25 +7,57 @@ real full-screen terminal over SSH-2, and lets you bind function keys and chords
 commands you type all day. Themes are plain TOML files, hosts live in a readable
 `hosts.toml`, and nothing is hidden behind a cloud account.
 
+Wide terminals (≥ 88 columns) get the Termius-style shell: a host sidebar on the left, a
+tab bar, the host dashboard or the live session in the middle, and a status bar at the
+bottom.
+
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ ZackSSH                                                 theme: Termius Dark │
-│ / Search hosts… (press /)                                   3/3 hosts        │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ ★  prod-web-1      deploy@203.0.113.10:22  [agent]   ·  theme: dracula       │
-│    db-primary      admin@10.0.0.5:2222     [key: ~/.ssh/id_ed25519]          │
-│    staging         ubuntu@staging.example  [password]                        │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ Enter connect · n new · e edit · d delete · f favorite · / search · Alt+T    │
-└──────────────────────────────────────────────────────────────────────────────┘
+  ◆ ZackSSH             v0.1  │  Home                                        Alt+T theme · ? help · Alt+Q quit
+                              │
+  / Search hosts…             Hosts                                                        3 of 3 hosts
+                              Select a host and press Enter to connect.
+  FAVORITES              1    ▌ H   homelab                   key  ★    ╭ Host ──────────────────────────╮
+▌  H homelab            ★           root@192.168.1.50:22                │H   homelab                     │
+     root@192.168.1.50:22        RP  raspberry-pi           password    │    root@192.168.1.50:22        │
+  HOSTS                  2                                               │────────────────────────────────│
+   N nas                      N   nas                        password    │Address  192.168.1.50           │
+     admin@nas.local:2222         admin@nas.local:2222                  │User     root                   │
+  PW prod-web-1              PW  prod-web-1                   agent     │Port     22                     │
+     deploy@203.0.113.10:22       deploy@203.0.113.10:22               │Auth     key: ~/.ssh/id_ed25519 │
+                                                                        │Theme    Global (Termius Dark)  │
+                                                                        │Favorite ★ Yes                  │
+                                                                        │                                │
+                                                                        │  Enter  Connect                │
+                                                                        │e edit · d delete · f favorite  │
+                                                                        │n new · / search · ? help       │
+ ────────────────────────────                                           ╰────────────────────────────────╯
+  Theme Termius Dark    Alt+T
+   n  New host         ? Help
+```
+
+Narrower terminals (fewer than 88 columns) fall back to the compact full-width host list
+and terminal, so the same keys work everywhere.
+
+```
+ZackSSH                                                             theme: Termius Dark
+/ Search hosts… (press /)                                                3/3 hosts
+────────────────────────────────────────────────────────────────────────────────────
+★ homelab          root@192.168.1.50:22   [key: ~/.ssh/id_ed25519]
+  nas              admin@nas.local:2222   [password]
+  prod-web-1       deploy@203.0.113.10:22 [agent]   ·  theme: dracula
+────────────────────────────────────────────────────────────────────────────────────
+Enter connect · n new · e edit · d delete · f favorite · / search · Alt+T · ? help · Alt+Q quit
 ```
 
 ---
 
 ## Features
 
-- **Start screen is your host list.** Searchable, favorites first, with add / edit /
-  delete right in the UI. Changes are saved atomically to `hosts.toml`.
+- **A real host dashboard.** On terminals ≥ 88 columns the start screen is a
+  Termius-style shell: a searchable host sidebar, host cards with the selected host's
+  details beside them, a tab bar and a status bar. Narrower terminals get the compact
+  full-width list. Favorites sort first, and add / edit / delete / favorite happen right
+  in the UI. Changes are saved atomically to `hosts.toml`.
 - **Connect directly** with `zack prod-web-1` (saved host) or `zack deploy@203.0.113.10`
   (ad-hoc, never saved unless you add it).
 - **Full SSH-2 PTY session** built on `russh` + `vt100` + `ratatui`, with a 5000-line
@@ -88,7 +120,8 @@ zack --list                           # print saved hosts and exit
 First run creates the configuration directory and writes starter `hosts.toml`,
 `macros.toml` and `config.toml` (existing files are never overwritten). Then:
 
-1. Press `n` in the host list, fill in Name, Address, Port, User and Auth, press `Enter`.
+1. Press `n` (in the host list or its sidebar), fill in Name, Address, Port, User and
+   Auth, press `Enter`.
 2. Select the host with `↑`/`↓` (or `/` to search) and press `Enter` to connect.
 3. Inside the session, press `F1` to run `git status --short --branch`, `Alt+T` to cycle
    themes, `Shift+PageUp` to scroll back, `Alt+C` to return to the host list, `Alt+Q` to
@@ -284,6 +317,11 @@ XON/XOFF work normally) and sent to the remote PTY.
 
 ### Host list (`Alt+C` in a session, or when `zack` starts)
 
+On wide terminals the same actions drive the Termius-style shell: the sidebar lists
+favorites and hosts, the dashboard shows cards for the filtered list and a details panel
+for the selected host, and `Enter` in the details panel connects. The keys below are
+identical in the compact layout.
+
 | Key | Action |
 |---|---|
 | `↑` / `↓` | Move selection |
@@ -354,9 +392,11 @@ still quit.
 Pasting in the terminal view jumps back to live output and sends the pasted bytes
 unchanged. Typing any other key while scrolled back also returns to the live view before
 the key is processed. The status bar shows `scrollback +N` while scrolled back, and the
-macro hints (`F1 git status`, …) while macros are configured. The terminal pane leaves
-one row at the bottom for the status bar; resizing the window resizes the emulator and
-sends a PTY window-change to the server.
+macro hints (`F1 git status`, …) while macros are configured. In the compact layout the
+terminal pane leaves one row at the bottom for the status bar; in the wide layout the
+sidebar and tab bar sit to the left and above it, and the status bar spans the bottom of
+the main area. Resizing the window resizes the emulator and sends a PTY window-change to
+the server using the actual visible viewport.
 
 The status bar shows: host name, `user@address:port`, connection state (connecting
 stage, `connected`, or `disconnected`), a transient message when one is active, the
@@ -398,25 +438,47 @@ When the connection fails or closes, a dialog shows the title (`Session ended` o
 
 ## Testing status
 
-Automated coverage (all green with `cargo test`):
+All green with `cargo test`, `cargo clippy --all-targets -- -D warnings` and
+`cargo fmt --all -- --check`. The suite is grouped by the property it protects:
 
-- **Unit tests** (`src/**`, 95 passing): config bootstrap/round-trips/strict validation,
-  macro parsing and chord normalization, xterm key encoding, theme parsing and lookup,
-  terminal emulator/scrollback/renderer, UI layout helpers, logging initialisation, CLI
-  parsing/resolution/`--list` output, and headless `App` tests driving real key and
-  session events against a ratatui `TestBackend` (host CRUD, search, favorites, edit
-  validation, overlays, paste routing, auth prompts, theme cycling and persistence
-  failure, scrollback, macros, session lifecycle).
-- **Integration tests** (`tests/ssh_integration.rs`, 7 passing): an in-process `russh`
-  mock server exercises the real client task — agent-less key auth chain and password
-  fallback, passphrase prompting, PTY request and shell echo/data round-trips, resize,
-  clean disconnect and auth failure/cancel.
+- **Functionality** — the SSH client task against an in-process `russh` mock server
+  (`tests/ssh_integration.rs`): the agent-less key auth chain and password fallback,
+  passphrase prompting, the PTY request (term and size), shell echo/data round-trips,
+  window resize, clean disconnect and auth failure/cancel. The `App` state machine is
+  driven headlessly against a ratatui `TestBackend` with real key and session events
+  (connect, output rendering, scrollback, macros, paste routing, theme cycling, session
+  lifecycle). Unit tests cover config bootstrap/round-trips/strict validation, macro
+  parsing, xterm key encoding, the `vt100` emulator/renderer and logging.
+- **Usability** — layout and interaction tests: the responsive wide/compact geometry
+  including the exact `WIDE_MIN_WIDTH = 88` boundary and tiny-size clamping, the
+  Termius-style dashboard / sidebar / tab bar / status bar, first-run onboarding on an
+  empty host list, live search filtering, inline host-editor validation, help-overlay
+  contents, transient status messages and resize handling.
+- **Security** — auth prompts mask input and never render the secret
+  (`auth_prompts_mask_input_and_report_secrets`); a rejected password is never echoed
+  into a prompt or failure message (`failed_password_auth_never_echoes_the_secret`);
+  saved hosts have no field that can hold a password (`saved_hosts_have_no_secret_field`);
+  the crate is `#![forbid(unsafe_code)]` and secrets are never written to the log file.
 
-**Not verified manually against a real remote `sshd`:** the development environment had
-no reachable SSH daemon, so real-world interoperability (a production OpenSSH server,
-hardware-backed ssh-agent, encrypted OpenSSH key formats, terminal-specific escape
-sequences) was not exercised by hand. Treat v0.1 as tested against the mock server and
-headless UI rather than field-proven.
+### Verified against a real `sshd`
+
+ZackSSH was exercised by hand against a real OpenSSH server (`Maxi@192.168.178.37`).
+Two opt-in tools reproduce it:
+
+- `cargo run --example pty_smoke -- --host user@host` runs the real `zack` binary inside
+  a ConPTY, answers the console's cursor-position query (`ESC[6n`), renders the wide UI
+  into a `vt100` screen and asserts the handshake reaches the server's password prompt.
+  (Windows ConPTY withholds output until that query is answered; the harness emulates a
+  terminal for it. `--probe` checks the PTY plumbing with `cmd /c echo`.)
+- `ZACKSSH_REAL_HOST=user@host cargo test --test ssh_integration -- --ignored real_host`
+  drives the client task directly against the real server and asserts it reaches the
+  password prompt.
+
+`cargo run --example ui_preview -- 120 32` prints the wide dashboard as plain text for
+quick inspection. Both real-host tools stop before authenticating, because the test host
+only offers password auth and its password is not stored anywhere. Real-world
+interoperability beyond the handshake (hardware ssh-agent, encrypted OpenSSH key formats,
+terminal-specific escape sequences) is still only exercised against the mock server.
 
 Known limitations:
 
@@ -445,6 +507,20 @@ Known limitations:
 
 Design choices made while building v0.1, and why:
 
+- **Termius-style responsive shell.** The UI has two layouts rather than one, switched at
+  `WIDE_MIN_WIDTH = 88` columns. Wide terminals get a 30-column host sidebar, a one-column
+  divider, a one-row tab bar, the dashboard or terminal in the middle and a one-row status
+  bar at the bottom of the main area; narrower terminals fall back to the original
+  full-width host list and terminal. The app, not the renderer, owns the geometry
+  (`src/ui/layout.rs::terminal_viewport`), so the SSH PTY and `vt100` emulator always match
+  the visible viewport on resize and on reconnect. Chrome surfaces are derived from the
+  theme by mixing toward black/white (`sidebar_bg`, `chrome_bg`, `panel_bg`, `dialog_bg`,
+  `input_bg`) so every built-in and custom theme gets a consistent, readable hierarchy
+  without adding theme keys; host avatars are deterministic colored tiles whose initials
+  come from the host name. Dialogs use rounded borders and a raised surface so they read
+  as overlays on top of a dimmed backdrop. The compact path is kept byte-identical for the
+  existing 80×24 snapshots, which is why the status bar only draws its leading state dot
+  in the wide layout.
 - **Own terminal renderer instead of `tui-term`.** The first plan was to render the
   `vt100` screen through `tui-term`. Its current release pins `vt100` 0.16, which has no
   public resize or scrollback-length API, and its `Screen` trait is incompatible with

@@ -6,21 +6,30 @@
 //! colors come from `theme.ui`, terminal content colors from the terminal
 //! palette in [`crate::term::renderer`].
 
+pub mod dashboard;
 pub mod dialogs;
 pub mod hostlist;
+pub mod layout;
+pub mod sidebar;
 pub mod statusbar;
+pub mod tabbar;
 pub mod terminal;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::{App, MessageKind, Mode};
-use crate::config::UiTheme;
+use crate::config::{Theme, UiTheme};
 use crate::term::renderer::fill_style;
 
 /// Paint the whole frame for `app`.
+///
+/// Wide terminals get the Termius-style shell (sidebar, tab bar, dashboard or
+/// terminal, status bar); narrower ones fall back to the compact full-width
+/// views. Overlays are painted on top after dimming the backdrop.
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let area = frame.area();
     let theme = app.theme().clone();
@@ -29,9 +38,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         let buf = frame.buffer_mut();
         let base = Style::default().fg(theme.ui.fg).bg(theme.ui.bg);
         fill_style(area, buf, base);
-        match app.mode {
-            Mode::HostList => hostlist::render(area, buf, app, &theme),
-            Mode::Terminal => terminal::render(area, buf, app, &theme),
+        if layout::is_wide(area.width) {
+            render_wide(area, buf, app, &theme);
+        } else {
+            match app.mode {
+                Mode::HostList => hostlist::render(area, buf, app, &theme),
+                Mode::Terminal => terminal::render(area, buf, app, &theme),
+            }
         }
     }
 
@@ -39,7 +52,40 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     // painting into the frame buffer.
     if let Some(overlay) = app.overlay.clone() {
         let buf = frame.buffer_mut();
+        dim_backdrop(area, buf);
         dialogs::render(area, buf, app, &theme, &overlay);
+    }
+}
+
+/// Wide layout: sidebar + divider on the left, tab bar, content and status
+/// bar on the right.
+fn render_wide(area: Rect, buf: &mut Buffer, app: &App, theme: &Theme) {
+    let regions = layout::wide_layout(area);
+    let connected = app.terminal.as_ref().map(|view| view.config.name.as_str());
+    sidebar::render(regions.sidebar, regions.divider, buf, app, theme, connected);
+    tabbar::render(regions.tab_bar, buf, app, theme);
+    match app.mode {
+        Mode::HostList => dashboard::render(regions.content, buf, app, theme),
+        Mode::Terminal => match app.terminal.as_ref() {
+            Some(view) => {
+                terminal::render_content(regions.content, buf, app, view, theme);
+                statusbar::render(regions.status_bar, buf, app, view, theme, true);
+            }
+            None => fill_style(regions.content, buf, base_style(&theme.ui)),
+        },
+    }
+}
+
+/// Dim everything painted so far (the scrim behind a modal dialog).
+fn dim_backdrop(area: Rect, buf: &mut Buffer) {
+    let right = area.x.saturating_add(area.width);
+    let bottom = area.y.saturating_add(area.height);
+    for y in area.y..bottom {
+        for x in area.x..right {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.modifier |= Modifier::DIM;
+            }
+        }
     }
 }
 
@@ -329,6 +375,120 @@ pub(crate) fn bold(style: Style) -> Style {
     style.add_modifier(Modifier::BOLD)
 }
 
+// ----- derived colors and avatar helpers -----------------------------------
+
+/// Linear blend of two colors (`t = 0` is `a`, `t = 1` is `b`). Colors that
+/// are not RGB (not produced by the theme parser) are returned unchanged.
+pub(crate) fn mix(a: Color, b: Color, t: f32) -> Color {
+    match (a, b) {
+        (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) => {
+            let t = t.clamp(0.0, 1.0);
+            let channel = |x: u8, y: u8| -> u8 {
+                let value = f32::from(x) + (f32::from(y) - f32::from(x)) * t;
+                (value.round() as i32).clamp(0, 255) as u8
+            };
+            Color::Rgb(channel(ar, br), channel(ag, bg), channel(ab, bb))
+        }
+        _ => a,
+    }
+}
+
+/// Mix `color` toward black.
+pub(crate) fn darken(color: Color, amount: f32) -> Color {
+    mix(color, Color::Rgb(0, 0, 0), amount)
+}
+
+/// Mix `color` toward white.
+pub(crate) fn lighten(color: Color, amount: f32) -> Color {
+    mix(color, Color::Rgb(255, 255, 255), amount)
+}
+
+/// Sidebar background (darker than the page).
+pub(crate) fn sidebar_bg(ui: &UiTheme) -> Color {
+    darken(ui.bg, 0.30)
+}
+
+/// Tab-bar / chrome background (slightly darker than the page).
+pub(crate) fn chrome_bg(ui: &UiTheme) -> Color {
+    darken(ui.bg, 0.18)
+}
+
+/// Raised card / panel background.
+pub(crate) fn panel_bg(ui: &UiTheme) -> Color {
+    lighten(ui.bg, 0.05)
+}
+
+/// Dialog surface background.
+pub(crate) fn dialog_bg(ui: &UiTheme) -> Color {
+    lighten(ui.bg, 0.035)
+}
+
+/// Text-field background inside the sidebar.
+pub(crate) fn input_bg(ui: &UiTheme) -> Color {
+    lighten(sidebar_bg(ui), 0.09)
+}
+
+/// Selected-row background on a given surface: the surface tinted with accent.
+pub(crate) fn tint(base: Color, accent: Color, amount: f32) -> Color {
+    mix(base, accent, amount)
+}
+
+/// Deterministic accent color for a host avatar, picked from the theme.
+pub(crate) fn avatar_color(theme: &Theme, seed: &str) -> Color {
+    let ui = &theme.ui;
+    let palette = &theme.palette;
+    let options = [
+        ui.accent,
+        ui.success,
+        ui.warning,
+        ui.error,
+        palette.get(4).copied().unwrap_or(ui.accent),
+        palette.get(5).copied().unwrap_or(ui.accent),
+        palette.get(6).copied().unwrap_or(ui.accent),
+        palette.get(3).copied().unwrap_or(ui.accent),
+        palette.get(2).copied().unwrap_or(ui.accent),
+        palette.get(12).copied().unwrap_or(ui.accent),
+        palette.get(13).copied().unwrap_or(ui.accent),
+    ];
+    let mut hash: u32 = 2_166_136_261;
+    for byte in seed.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    options[(hash as usize) % options.len()]
+}
+
+/// Readable foreground color on top of an avatar tile.
+pub(crate) fn avatar_fg(bg: Color, theme: &Theme) -> Color {
+    match bg {
+        Color::Rgb(r, g, b) => {
+            let luminance =
+                (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
+            if luminance > 0.6 { darken(theme.ui.bg, 0.55) } else { Color::Rgb(255, 255, 255) }
+        }
+        _ => theme.ui.bg,
+    }
+}
+
+/// One or two uppercase initials for a host avatar (e.g. `prod-web-1` → `PW`).
+pub(crate) fn initials(name: &str) -> String {
+    let mut out = String::new();
+    for word in name.split(|c: char| !c.is_alphanumeric()) {
+        if let Some(ch) = word.chars().next() {
+            out.extend(ch.to_uppercase());
+            if out.chars().count() >= 2 {
+                break;
+            }
+        }
+    }
+    if out.is_empty()
+        && let Some(ch) = name.chars().find(|c| c.is_alphanumeric())
+    {
+        out.extend(ch.to_uppercase());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +563,42 @@ mod tests {
         assert_eq!(wrap_text("abcdefgh", 3), vec!["abc", "def", "gh"]);
         assert_eq!(wrap_text("ab", 0), vec!["a", "b"]);
         assert_eq!(wrap_text("界界界界界", 4), vec!["界界", "界界", "界"]);
+    }
+
+    #[test]
+    fn colors_blend_and_initials_are_derived() {
+        let black = Color::Rgb(0, 0, 0);
+        let white = Color::Rgb(255, 255, 255);
+        assert_eq!(mix(black, white, 0.0), black);
+        assert_eq!(mix(black, white, 1.0), white);
+        assert_eq!(mix(black, white, 0.5), Color::Rgb(128, 128, 128));
+        assert_eq!(mix(black, white, 5.0), white, "t is clamped");
+        assert_eq!(mix(Color::Reset, white, 0.5), Color::Reset, "non-RGB passes through");
+        assert_eq!(darken(white, 1.0), black);
+        assert_eq!(lighten(black, 1.0), white);
+
+        let theme = crate::config::ThemeStore::builtin().resolve(None).clone();
+        let ui = &theme.ui;
+        assert_eq!(sidebar_bg(ui), darken(ui.bg, 0.30));
+        let a = avatar_color(&theme, "prod-web-1");
+        assert_eq!(a, avatar_color(&theme, "prod-web-1"), "avatar colors are deterministic");
+        assert!(matches!(a, Color::Rgb(..)));
+        assert_ne!(avatar_fg(a, &theme), a);
+
+        assert_eq!(initials("prod-web-1"), "PW");
+        assert_eq!(initials("homelab"), "H");
+        assert_eq!(initials("nas"), "N");
+        assert_eq!(initials(""), "");
+        assert_eq!(initials("---"), "");
+    }
+
+    #[test]
+    fn ui_glyphs_are_single_column() {
+        // Layout math assumes every decorative glyph used by the chrome is
+        // exactly one column wide.
+        for glyph in ["◆", "★", "●", "▌", "│", "─", "╭", "╮", "╰", "╯", "▏", "…", "·", "↑", "↓"]
+        {
+            assert_eq!(display_width(glyph), 1, "glyph {glyph:?} must be one column");
+        }
     }
 }

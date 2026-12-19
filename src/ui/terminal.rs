@@ -1,5 +1,9 @@
 //! Terminal view: the remote screen rendered through the active theme with a
 //! connection notice while the session is being set up, plus the status bar.
+//!
+//! [`render`] is the compact layout (terminal over the full width, status bar
+//! on the last row); [`render_content`] is shared with the wide layout, where
+//! the sidebar, tab bar and status bar are laid out around the terminal.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -10,7 +14,7 @@ use crate::config::Theme;
 use crate::ssh::SessionStage;
 use crate::term::render_terminal;
 
-use super::{bold, draw_centered, fill_style};
+use super::{bold, draw_centered, fill_style, statusbar};
 
 pub(crate) fn render(area: Rect, buf: &mut Buffer, app: &App, theme: &Theme) {
     if area.width == 0 || area.height == 0 {
@@ -27,12 +31,26 @@ pub(crate) fn render(area: Rect, buf: &mut Buffer, app: &App, theme: &Theme) {
     };
 
     if term_height > 0 {
-        render_terminal(term_area, buf, &view.emulator, theme);
-        if !view.connected && app.session.is_some() {
-            draw_notice(term_area, buf, view, theme);
-        }
+        render_content(term_area, buf, app, view, theme);
     }
-    super::statusbar::render(status_area, buf, app, view, theme);
+    statusbar::render(status_area, buf, app, view, theme, false);
+}
+
+/// Paint the terminal screen and (while connecting) the centred stage notice.
+pub(crate) fn render_content(
+    area: Rect,
+    buf: &mut Buffer,
+    app: &App,
+    view: &TerminalView,
+    theme: &Theme,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    render_terminal(area, buf, &view.emulator, theme);
+    if !view.connected && app.session.is_some() {
+        draw_notice(area, buf, view, theme);
+    }
 }
 
 fn draw_notice(area: Rect, buf: &mut Buffer, view: &TerminalView, theme: &Theme) {

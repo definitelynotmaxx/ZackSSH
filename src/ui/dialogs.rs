@@ -5,14 +5,14 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, Widget};
+use ratatui::widgets::{Block, BorderType, Widget};
 
 use crate::app::{App, AuthPromptState, EditField, HostEditState, Overlay, SessionEndedState};
 use crate::config::Theme;
 use crate::ssh::AuthPromptKind;
 use crate::term::renderer::fill_style;
 
-use super::{base_style, bold, display_width, draw_str, tail_to_width, wrap_text};
+use super::{bold, dialog_bg, display_width, draw_str, tail_to_width, wrap_text};
 
 const LABEL_WIDTH: u16 = 11;
 
@@ -64,15 +64,17 @@ fn draw_box(
     title: &str,
 ) -> Rect {
     let ui = &theme.ui;
+    let surface = dialog_bg(ui);
     let width = box_width(area, desired_width);
     let height = desired_height.min(max_box_height(area)).max(1);
     let rect = centered_rect(area, width, height);
-    let base = base_style(ui);
+    let base = Style::default().fg(ui.fg).bg(surface);
     fill_style(rect, buf, base);
     let block = Block::bordered()
+        .border_type(BorderType::Rounded)
         .title(format!(" {title} "))
-        .title_style(bold(Style::default().fg(ui.accent).bg(ui.bg)))
-        .border_style(Style::default().fg(ui.border).bg(ui.bg))
+        .title_style(bold(Style::default().fg(ui.accent).bg(surface)))
+        .border_style(Style::default().fg(ui.border).bg(surface))
         .style(base);
     let inner = block.inner(rect);
     block.render(rect, buf);
@@ -100,7 +102,7 @@ fn draw_rows(buf: &mut Buffer, inner: Rect, theme: &Theme, rows: &[TextRow]) {
         if offset >= inner.height {
             break;
         }
-        let mut style = Style::default().fg(row.color).bg(theme.ui.bg);
+        let mut style = Style::default().fg(row.color).bg(dialog_bg(&theme.ui));
         if row.bold {
             style = style.add_modifier(Modifier::BOLD);
         }
@@ -252,6 +254,7 @@ fn render_host_edit(area: Rect, buf: &mut Buffer, theme: &Theme, edit: &HostEdit
     }
 
     let inner = draw_box(area, buf, theme, desired_width, desired_height(rows.len()), edit.title());
+    let surface = dialog_bg(ui);
     for (index, row) in rows.iter().enumerate() {
         let Ok(offset) = u16::try_from(index) else {
             break;
@@ -264,11 +267,18 @@ fn render_host_edit(area: Rect, buf: &mut Buffer, theme: &Theme, edit: &HostEdit
             EditRow::Field(field) => draw_edit_field(buf, inner, y, theme, edit, *field),
             EditRow::Blank => {}
             EditRow::Error(line) => {
-                let style = bold(Style::default().fg(ui.error).bg(ui.bg));
+                let style = bold(Style::default().fg(ui.error).bg(surface));
                 draw_str(buf, inner.x, y, inner.width, line, style);
             }
             EditRow::Hint(line) => {
-                draw_str(buf, inner.x, y, inner.width, line, Style::default().fg(ui.dim).bg(ui.bg));
+                draw_str(
+                    buf,
+                    inner.x,
+                    y,
+                    inner.width,
+                    line,
+                    Style::default().fg(ui.dim).bg(surface),
+                );
             }
         }
     }
@@ -284,7 +294,7 @@ fn draw_edit_field(
 ) {
     let ui = &theme.ui;
     let focused = edit.field == field;
-    let row_bg = if focused { ui.selection_bg } else { ui.bg };
+    let row_bg = if focused { ui.selection_bg } else { dialog_bg(ui) };
     let row_fg = if focused { ui.selection_fg } else { ui.fg };
     if focused {
         fill_style(

@@ -636,3 +636,117 @@ async fn connection_refused_reports_a_clear_failure() {
         other => panic!("expected failed, got {other:?}"),
     }
 }
+
+// ----- security ------------------------------------------------------------
+
+/// A rejected password must never be echoed back to the UI. If it ever ends up
+/// in a `Failed` message, the status bar or the session-ended screen would leak
+/// the secret on screen and into the log.
+#[tokio::test]
+async fn failed_password_auth_never_echoes_the_secret() {
+    const MARKER: &str = "hunter2-do-not-echo-7b1e";
+    let mock = start_mock("zack", "the-real-password", None).await;
+    let config = session_config(mock.port, "mock", "zack", AuthConfig::Password);
+    let (tx, rx) = mpsc::unbounded_channel();
+    let session = SshSession::spawn(12, config, 80, 24, tx);
+    let mut events = Events::new(rx, 12);
+
+    for attempt in 1..=3 {
+        let (kind, message) = expect_prompt(
+            events.wait_for("password prompt", |e| matches!(e, SshEvent::AuthPrompt { .. })).await,
+        );
+        assert_eq!(kind, AuthPromptKind::Password);
+        assert!(!message.contains(MARKER), "the prompt must not echo the secret: {message}");
+        if attempt > 1 {
+            assert!(message.contains(&format!("attempt {attempt}/3")), "{message}");
+        }
+        assert!(session.secret(MARKER.to_owned()));
+    }
+
+    let failed = events.wait_for("failed", |e| matches!(e, SshEvent::Failed { .. })).await;
+    match failed {
+        SshEvent::Failed { message } => {
+            assert!(
+                !message.contains(MARKER),
+                "the secret leaked into a failure message: {message}"
+            );
+        }
+        other => panic!("expected failed, got {other:?}"),
+    }
+}
+
+/// The saved-host format must have no field that can hold a password: secrets
+/// are only ever prompted for at run time and kept in memory.
+#[test]
+fn saved_hosts_have_no_secret_field() {
+    let mut store = zackssh::config::HostStore::default();
+    store
+        .add(zackssh::config::Host {
+            name: "prod".to_owned(),
+            address: "203.0.113.10".to_owned(),
+            port: 22,
+            user: "deploy".to_owned(),
+            auth: AuthConfig::Password,
+            theme: None,
+            favorite: false,
+        })
+        .expect("valid host");
+    let toml = store.to_toml().expect("serialize hosts");
+    // The only place the word "password" may appear is the auth *kind*.
+    assert_eq!(toml.matches("password").count(), 1, "{toml}");
+    assert!(toml.contains("type = \"password\""), "{toml}");
+}
+
+// ----- real host (opt-in) --------------------------------------------------
+
+/// End-to-end check against a real sshd. Set `ZACKSSH_REAL_HOST` to
+/// `user@host` (or `user@host:port`) and run:
+///
+/// ```text
+/// ZACKSSH_REAL_HOST=Maxi@192.168.178.37 \
+///     cargo test --test ssh_integration -- --ignored real_host
+/// ```
+///
+/// It proves the client completes the SSH handshake and reaches the server's
+/// password prompt, then aborts before authenticating. Ignored by default so
+/// the normal suite stays hermetic and offline.
+#[tokio::test]
+#[ignore = "requires ZACKSSH_REAL_HOST and network access"]
+async fn real_host_reaches_the_password_prompt() {
+    let spec = std::env::var("ZACKSSH_REAL_HOST")
+        .expect("set ZACKSSH_REAL_HOST=user@host[:port] to run this test");
+    let (user, rest) = spec.split_once('@').expect("ZACKSSH_REAL_HOST must be user@host[:port]");
+    let (address, port) = match rest.rsplit_once(':') {
+        Some((address, port)) => (address.to_owned(), port.parse().expect("valid port")),
+        None => (rest.to_owned(), 22),
+    };
+
+    let config = SessionConfig {
+        name: format!("real-{address}"),
+        address: address.clone(),
+        port,
+        user: user.to_owned(),
+        auth: AuthConfig::Password,
+    };
+    let (tx, rx) = mpsc::unbounded_channel();
+    let session = SshSession::spawn(42, config, 120, 32, tx);
+    let mut events = Events::new(rx, 42);
+
+    expect_stage(
+        events.wait_for("connecting", |e| matches!(e, SshEvent::Stage(_))).await,
+        SessionStage::Connecting,
+    );
+    expect_stage(
+        events.wait_for("authenticating", |e| matches!(e, SshEvent::Stage(_))).await,
+        SessionStage::Authenticating,
+    );
+    let (kind, message) = expect_prompt(
+        events.wait_for("password prompt", |e| matches!(e, SshEvent::AuthPrompt { .. })).await,
+    );
+    assert_eq!(kind, AuthPromptKind::Password);
+    assert!(message.contains(&format!("{user}@{address}")), "{message}");
+
+    // Abort before authenticating: this test never sends a secret.
+    assert!(session.cancel());
+    let _ = events.wait_for("failed", |e| matches!(e, SshEvent::Failed { .. })).await;
+}

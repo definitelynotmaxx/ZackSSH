@@ -1,4 +1,5 @@
-//! Status bar shown at the bottom of the terminal view.
+//! Status bar shown at the bottom of the terminal view (and of the main area
+//! in the wide layout).
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -8,7 +9,7 @@ use crate::app::{App, TerminalView};
 use crate::config::Theme;
 use crate::term::renderer::fill_style;
 
-use super::{bold, display_width, draw_segment, draw_str, message_color};
+use super::{bold, chrome_bg, display_width, draw_segment, draw_str, message_color};
 
 /// One right-aligned status bar item.
 struct Item {
@@ -17,40 +18,50 @@ struct Item {
     bold: bool,
 }
 
-pub(crate) fn render(area: Rect, buf: &mut Buffer, app: &App, view: &TerminalView, theme: &Theme) {
+/// Render the status bar. `wide` selects the Termius-style leading state dot;
+/// the compact layout keeps the original edge-to-edge layout so every column
+/// is available for the session state and transient message.
+pub(crate) fn render(
+    area: Rect,
+    buf: &mut Buffer,
+    app: &App,
+    view: &TerminalView,
+    theme: &Theme,
+    wide: bool,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
     let ui = &theme.ui;
+    let bg = chrome_bg(ui);
     let y = area.y;
-    let base = Style::default().fg(ui.fg).bg(ui.bg);
+    let base = Style::default().fg(ui.fg).bg(bg);
     fill_style(Rect::new(area.x, y, area.width, 1), buf, base);
 
-    // Left: host name (accent, bold), endpoint (dim), connection state.
-    let mut x = area.x;
-    let mut remaining = area.width;
+    // Left: status dot (wide layout), host name (accent, bold), endpoint
+    // (dim), connection state.
+    let (mut x, mut remaining) = if wide {
+        (area.x.saturating_add(1), area.width.saturating_sub(1))
+    } else {
+        (area.x, area.width)
+    };
+    let (state, state_color) = connection_state(app, view, theme);
+    if wide {
+        draw_segment(buf, &mut x, &mut remaining, y, "● ", Style::default().fg(state_color).bg(bg));
+    }
     draw_segment(
         buf,
         &mut x,
         &mut remaining,
         y,
         &view.config.name,
-        bold(Style::default().fg(ui.accent).bg(ui.bg)),
+        bold(Style::default().fg(ui.accent).bg(bg)),
     );
     draw_segment(buf, &mut x, &mut remaining, y, " ", base);
     let endpoint = view.config.endpoint();
-    draw_segment(buf, &mut x, &mut remaining, y, &endpoint, Style::default().fg(ui.dim).bg(ui.bg));
+    draw_segment(buf, &mut x, &mut remaining, y, &endpoint, Style::default().fg(ui.dim).bg(bg));
     draw_segment(buf, &mut x, &mut remaining, y, " ", base);
-
-    let (state, state_color) = connection_state(app, view, theme);
-    draw_segment(
-        buf,
-        &mut x,
-        &mut remaining,
-        y,
-        &state,
-        Style::default().fg(state_color).bg(ui.bg),
-    );
+    draw_segment(buf, &mut x, &mut remaining, y, &state, Style::default().fg(state_color).bg(bg));
 
     if remaining == 0 {
         return;
@@ -106,13 +117,14 @@ fn draw_right_side(buf: &mut Buffer, x: u16, y: u16, width: u16, items: &[Item],
         return;
     }
     let ui = &theme.ui;
+    let bg = chrome_bg(ui);
     let separator = "  ";
     let separator_width = 2usize;
     let total: usize = items.iter().map(|item| display_width(&item.text)).sum::<usize>()
         + separator_width * items.len().saturating_sub(1);
     let total = u16::try_from(total).unwrap_or(u16::MAX);
 
-    let sep_style = Style::default().fg(ui.dim).bg(ui.bg);
+    let sep_style = Style::default().fg(ui.dim).bg(bg);
 
     if total <= width {
         // Fits: align the whole group to the right edge of the available area.
@@ -123,9 +135,9 @@ fn draw_right_side(buf: &mut Buffer, x: u16, y: u16, width: u16, items: &[Item],
                 cx = cx.saturating_add(used);
             }
             let style = if item.bold {
-                bold(Style::default().fg(item.fg).bg(ui.bg))
+                bold(Style::default().fg(item.fg).bg(bg))
             } else {
-                Style::default().fg(item.fg).bg(ui.bg)
+                Style::default().fg(item.fg).bg(bg)
             };
             let used =
                 draw_str(buf, cx, y, x.saturating_add(width).saturating_sub(cx), &item.text, style);
@@ -143,9 +155,9 @@ fn draw_right_side(buf: &mut Buffer, x: u16, y: u16, width: u16, items: &[Item],
                 }
             }
             let style = if item.bold {
-                bold(Style::default().fg(item.fg).bg(ui.bg))
+                bold(Style::default().fg(item.fg).bg(bg))
             } else {
-                Style::default().fg(item.fg).bg(ui.bg)
+                Style::default().fg(item.fg).bg(bg)
             };
             let needed = u16::try_from(display_width(&item.text)).unwrap_or(u16::MAX);
             let used = draw_segment(buf, &mut cx, &mut remaining, y, &item.text, style);
