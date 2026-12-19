@@ -18,4 +18,5 @@
 pub mod action;
 pub mod config;
 pub mod macros;
+pub mod ssh;
 pub mod term;
