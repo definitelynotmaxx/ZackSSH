@@ -192,6 +192,13 @@ impl SshSession {
     }
 }
 
+/// A session handle detached from any network task, for application tests.
+#[cfg(test)]
+pub(crate) fn test_pair(id: u64) -> (SshSession, mpsc::UnboundedReceiver<SessionCommand>) {
+    let (commands, receiver) = mpsc::unbounded_channel();
+    (SshSession { id, commands }, receiver)
+}
+
 /// Host key verification failures and other handler-side errors.
 #[derive(Debug, Error)]
 pub enum ClientHandlerError {

@@ -9,4 +9,4 @@ pub mod emulator;
 pub mod renderer;
 
 pub use emulator::{SCROLLBACK_LINES, TerminalEmulator};
-pub use renderer::render_terminal;
+pub use renderer::{fill_style, render_terminal};

@@ -353,6 +353,19 @@ impl MacroEngine {
             .and_then(|&slot| self.bindings.get(slot))
             .map(|binding| binding.actions.as_slice())
     }
+
+    /// Build an engine from pre-compiled bindings (used by tests to exercise
+    /// action kinds that `macros.toml` cannot express yet).
+    #[cfg(test)]
+    pub(crate) fn from_bindings(bindings: Vec<MacroBinding>) -> Self {
+        let mut engine = Self::default();
+        for binding in bindings {
+            let slot = engine.bindings.len();
+            engine.index.insert(binding.chord, slot);
+            engine.bindings.push(binding);
+        }
+        engine
+    }
 }
 
 fn default_label(actions: &[Action], chord: &KeyChord) -> String {
