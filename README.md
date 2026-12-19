@@ -59,6 +59,9 @@ cargo build --release
 cargo install --path .
 ```
 
+A prebuilt Windows x86-64 release binary is checked in at
+[`dist/zack.exe`](dist/zack.exe) — copy it anywhere on your `PATH` and run `zack`.
+
 Development checks:
 
 ```sh
