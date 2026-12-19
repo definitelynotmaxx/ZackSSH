@@ -1,0 +1,547 @@
+# ZackSSH
+
+**A fast, minimal SSH client TUI with programmable hotkey macros.**
+
+`zack` is a single Rust binary that puts your saved hosts one keystroke away, gives you a
+real full-screen terminal over SSH-2, and lets you bind function keys and chords to the
+commands you type all day. Themes are plain TOML files, hosts live in a readable
+`hosts.toml`, and nothing is hidden behind a cloud account.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ZackSSH                                                 theme: Termius Dark │
+│ / Search hosts… (press /)                                   3/3 hosts        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ★  prod-web-1      deploy@203.0.113.10:22  [agent]   ·  theme: dracula       │
+│    db-primary      admin@10.0.0.5:2222     [key: ~/.ssh/id_ed25519]          │
+│    staging         ubuntu@staging.example  [password]                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Enter connect · n new · e edit · d delete · f favorite · / search · Alt+T    │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Features
+
+- **Start screen is your host list.** Searchable, favorites first, with add / edit /
+  delete right in the UI. Changes are saved atomically to `hosts.toml`.
+- **Connect directly** with `zack prod-web-1` (saved host) or `zack deploy@203.0.113.10`
+  (ad-hoc, never saved unless you add it).
+- **Full SSH-2 PTY session** built on `russh` + `vt100` + `ratatui`, with a 5000-line
+  scrollback ring, alternate screen, scroll regions, C0 control codes and SGR colors
+  (16 / 256 / truecolor, bold, dim, italic, underline, reverse).
+- **Auth chain:** `ssh-agent` → key file (Ed25519, ECDSA, RSA; encrypted keys prompt for
+  a passphrase) → interactive password prompt. Secrets are never logged.
+- **Programmable hotkey macros.** Keys are matched against `macros.toml` *before* they are
+  forwarded to the shell. Defaults: `F1` git status, `F2` history, `F3` clear.
+- **Themes:** three built-ins (`termius-dark`, `dracula`, `solarized-dark`) plus your own
+  TOML files, switchable at runtime with `Alt+T`.
+- **Clear, non-destructive errors.** Problems are shown in the status bar or in a dialog,
+  never by crashing the terminal; a panic hook restores the terminal before printing.
+
+Out of scope for v0.1: port forwarding, SFTP, Mosh, mouse support, split panes, plugins,
+cloud sync.
+
+---
+
+## Install
+
+Requirements: Rust **1.89 or newer** (edition 2024; developed with 1.100.1), a POSIX or
+Windows terminal with ANSI support, and an OpenSSH-compatible `ssh-agent` for agent auth.
+
+```sh
+# from this repository
+cargo build --release
+./target/release/zack          # zack.exe on Windows
+
+# or install into ~/.cargo/bin
+cargo install --path .
+```
+
+Development checks:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The crate is `zackssh`; the installed binary is **`zack`**.
+
+---
+
+## Quickstart
+
+```sh
+zack                                  # open the host list
+zack prod-web-1                       # connect to a saved host
+zack deploy@203.0.113.10              # ad-hoc connection (auth: agent → keys → password)
+zack deploy@203.0.113.10:2222         # ad-hoc with a custom port
+zack deploy@[2001:db8::10]:2222       # bracketed IPv6
+zack --list                           # print saved hosts and exit
+```
+
+First run creates the configuration directory and writes starter `hosts.toml`,
+`macros.toml` and `config.toml` (existing files are never overwritten). Then:
+
+1. Press `n` in the host list, fill in Name, Address, Port, User and Auth, press `Enter`.
+2. Select the host with `↑`/`↓` (or `/` to search) and press `Enter` to connect.
+3. Inside the session, press `F1` to run `git status --short --branch`, `Alt+T` to cycle
+   themes, `Shift+PageUp` to scroll back, `Alt+C` to return to the host list, `Alt+Q` to
+   quit.
+
+### Command line
+
+| Argument / flag | Meaning |
+|---|---|
+| `HOST` | Saved host name (exact, then case-insensitive) **or** ad-hoc `[user@]host[:port]`. IPv6 needs brackets: `[::1]` or `[::1]:2222`. For ad-hoc targets the user defaults to `$USER` / `%USERNAME%`. |
+| `--port <PORT>` | Overrides `:port` in `HOST` and the saved host's port. |
+| `--user <USER>` | Overrides `user@` in `HOST` and the saved host's user. |
+| `--config-dir <DIR>` | Configuration directory. Overrides `ZACKSSH_CONFIG_DIR` when non-empty. |
+| `--list` | Print saved hosts (`*` marks favorites, tab-separated: marker, name, `user@address:port`, auth label, `theme=<id or ->`) and exit. |
+
+`ZACKSSH_CONFIG_DIR` is honoured when `--config-dir` is not given. Errors in the argument
+or configuration are printed before the terminal is touched.
+
+---
+
+## Configuration reference
+
+Everything lives in one directory:
+
+| Platform | Default configuration directory |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/zackssh` or `~/.config/zackssh` |
+| macOS | `~/Library/Application Support/zackssh` |
+| Windows | `%APPDATA%\zackssh` |
+| Any | `$ZACKSSH_CONFIG_DIR`, or `--config-dir <DIR>` |
+
+| File | Purpose |
+|---|---|
+| `hosts.toml` | Saved hosts (managed by the UI and safe to edit by hand). |
+| `macros.toml` | Hotkey macro definitions. |
+| `config.toml` | Global settings; currently only `theme`. |
+| `themes/*.toml` | Custom themes, one file per theme. |
+| `logs/zackssh.log` | Diagnostic log (append-only). |
+
+All TOML files are parsed strictly: unknown fields, unknown action types and invalid
+values are errors with the file path in the message. Invalid `hosts.toml`, `macros.toml`
+or `config.toml` aborts startup with a plain error; invalid custom themes are skipped
+with a warning (shown in the status bar and on stderr) and never prevent startup.
+
+### `hosts.toml`
+
+```toml
+# ZackSSH hosts — managed by `zack` and safe to edit by hand.
+[[host]]
+name = "prod-web-1"
+address = "203.0.113.10"
+port = 22                 # optional, defaults to 22
+user = "deploy"
+auth = { type = "agent" } # or { type = "key", path = "~/.ssh/id_ed25519" }
+theme = "dracula"         # optional per-host theme override
+favorite = true           # optional, shown with ★ and sorted first
+```
+
+- `name` must be unique (case-insensitively) and non-empty.
+- `address` and `user` must be non-empty and contain no spaces.
+- `port` must be 1–65535.
+- `auth` is one of:
+  - `{ type = "agent" }` — full auth chain (agent → default key files → password).
+  - `{ type = "key", path = "~/.ssh/id_ed25519" }` — full auth chain (agent → that key
+    file → password). `~` expands to your home directory.
+  - `{ type = "password" }` — password prompt only.
+- `theme` empty/omitted means "use the global theme".
+
+Writes from the UI go through a temporary file + rename, so a crash never leaves a
+half-written `hosts.toml`.
+
+### `macros.toml`
+
+```toml
+[[macros]]
+key = "F1"
+label = "git status"
+actions = [ { type = "send", text = "git status --short --branch", newline = true } ]
+
+[[macros]]
+key = "Ctrl+Shift+R"
+label = "reload shell"
+actions = [ { type = "send", text = "exec $SHELL -l", newline = true } ]
+
+[[macros]]
+key = "Alt+1"
+label = "slow command"
+actions = [ { type = "send", text = "systemctl status nginx", newline = true } ]
+
+[[macros]]
+key = "Alt+x"
+label = "swallow"
+actions = []                  # matched, does nothing, key is not forwarded
+```
+
+- `key` uses crossterm chord syntax: modifiers `Ctrl`, `Alt`, `Shift`, `Super` joined with
+  `+`, followed by a key name (`F1`–`F12`, `Enter`, `Tab`, `Esc`, `Backspace`, arrows,
+  `PageUp`, `PageDown`, `Home`, `End`, `Insert`, `Delete`, or a single character).
+- `actions` is required; an explicit empty list is allowed and turns the binding into a
+  key sink that swallows the key without forwarding it.
+- The only action type in v0.1 is `send`: it types `text` byte-for-byte into the remote
+  session. `newline = true` appends a carriage return (`\r`) so the shell runs it;
+  **`newline` defaults to `false`**.
+- Bindings are matched by exact chord in the terminal view only, and matching happens
+  **before** built-in shortcuts and before key forwarding. A macro therefore wins over
+  `Alt+Q`, `Alt+C`, `Alt+T` and scrollback keys if it binds the same chord.
+- Active macros are listed in the status bar hints and in the `?` help dialog.
+- The file shipped on first run (and rebuilt from the embedded default if the file is
+  missing) binds `F1` = git status, `F2` = `history | tail -20`, `F3` = `clear`.
+
+> **Shift normalization.** Chords are normalized so that an uppercase letter implies
+> `Shift`: `"Alt+Q"` and `"Alt+Shift+q"` are the same chord (Alt + Shift + q), while
+> `"Alt+q"` is Alt + lowercase q. Because the built-in quit shortcut is the plain
+> Alt+q chord (`Alt+Q`), a macro intended to *override* quit must be written
+> `key = "Alt+q"`.
+
+### Themes
+
+Built-in themes (embedded in the binary): `termius-dark` (default), `dracula`,
+`solarized-dark`. Themes are identified by their **id**: the built-in name, or the file
+stem for custom themes (`themes/nord.toml` → id `nord`). A custom theme whose stem matches
+a built-in id replaces that built-in.
+
+Theme file format (all colors are `#rrggbb` or `#rgb` hex):
+
+```toml
+name = "My Theme"          # optional display name (defaults to the id)
+fg = "#d8dee9"             # default terminal foreground
+bg = "#161821"             # default terminal background
+cursor = "#7aa2f7"         # optional, defaults to accent
+accent = "#7aa2f7"
+
+palette = [                # exactly 16 ANSI colors; SGR 30–37 / 90–97 / 40–47 / 100–107
+  "#1b1e2b", "#f07178", "#c3e88d", "#ffcb6b",
+  "#82aaff", "#c792ea", "#89ddff", "#d8dee9",
+  "#3b4055", "#ff8b92", "#d5f0a3", "#ffe0a3",
+  "#9bb8ff", "#dbb3f5", "#a6e9ff", "#ffffff",
+]
+
+# Chrome (status bar, host list, dialogs)
+ui_bg = "#1b1e2b"
+ui_fg = "#c8d0e0"
+ui_dim = "#6b7394"
+ui_accent = "#7aa2f7"      # optional, defaults to accent
+ui_border = "#343a55"
+ui_selection_bg = "#2e3a5c"
+ui_selection_fg = "#ffffff" # optional, defaults to #ffffff
+ui_error = "#f07178"
+ui_success = "#c3e88d"
+ui_warning = "#ffcb6b"
+```
+
+**Theme resolution order:** active session override (`Alt+T` while connected) → host
+`theme` override → global `config.toml` `theme` → default (`termius-dark`). Unknown ids
+fall back down this chain. Files in `themes/` that fail to parse are skipped with a
+warning naming the file.
+
+In the host list, `Alt+T` cycles the global theme in display order (built-ins first, then
+custom themes sorted by id) and persists it to `config.toml`. In a session, `Alt+T`
+cycles the session override for the current view and *also* persists the chosen theme
+globally, so the next session starts with it. If persisting fails, the theme still
+changes in memory and the status bar reports `Theme: <name> (not saved: <error>)`.
+
+### `config.toml`
+
+```toml
+theme = "termius-dark"
+```
+
+Only `theme` is recognised; anything else is rejected. A missing file means defaults.
+
+### Logging
+
+Logs go to file only, never to stdout/stderr (which would corrupt the TUI):
+`<config>/logs/zackssh.log`, appended across runs, never rotated in v0.1.
+
+- Default filter: `info,russh=warn,russh_util=warn`
+- Override with `ZACKSSH_LOG`, then `RUST_LOG` (standard `tracing` env-filter syntax). An
+  invalid value prints a warning and is ignored.
+- Secrets typed at auth prompts are never logged; password/key material is not written.
+- A panic hook restores the terminal (raw mode off, leave alternate screen, show cursor)
+  before logging the panic and running the previous hook.
+- If logging cannot be initialised, `zack` prints a warning and keeps running without it.
+
+---
+
+## Keybindings
+
+Keys are only interpreted by the UI when they are not forwarded to the shell. In the
+terminal view every key other than a macro match or an app shortcut below is encoded as
+an xterm key sequence (including `Ctrl+C`, `Ctrl+S`, `Ctrl+Q`, so shell SIGINT and
+XON/XOFF work normally) and sent to the remote PTY.
+
+### Host list (`Alt+C` in a session, or when `zack` starts)
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Move selection |
+| `PageUp` / `PageDown` | Move one page |
+| `Home` / `End` | First / last host |
+| `Enter` | Connect to selected host |
+| `/` | Focus the search box (multi-word, case-insensitive, AND across name, address, user, auth, theme; favorites first) |
+| `n` | New host editor |
+| `e` | Edit selected host |
+| `d` | Delete selected host (confirmation dialog) |
+| `f` | Toggle favorite (saved immediately) |
+| `Esc` | In search: clear query and leave the box. Otherwise: clear active filter |
+| `Alt+T` | Cycle global theme and persist it |
+| `Alt+C` | Stay on / return to host list |
+| `Alt+Q`, `Ctrl+C`, `q` | Quit |
+| `?` | Help dialog |
+
+While the search box has focus: `Enter` leaves the box keeping the query, `Esc` clears
+the query, `Backspace` removes a character, `Ctrl+U` clears the query, `↑`/`↓`/`PgUp`/
+`PgDn`/`Home`/`End` still move the selection, typed characters extend the query and
+reset the selection to the top. Pasting text appends non-control characters.
+
+### Host editor (`n` / `e`)
+
+Fields in tab order: **Name, Address, Port, User, Auth, Key path** (only when Auth is
+`key`), **Theme, Favorite**.
+
+| Key | Action |
+|---|---|
+| `Tab` / `↓` | Next field |
+| `Shift+Tab` / `↑` | Previous field |
+| `←` / `→` | Cycle Auth (`agent` → `key` → `password`), cycle Theme (empty "(global default)" plus every known theme id), toggle Favorite |
+| `Space` | Cycle/toggle on Auth, Theme, Favorite; types a space in text fields |
+| printable characters | Type into the focused text field (Port accepts digits only, max 5) |
+| `Backspace` | Delete last character |
+| `Ctrl+U` | Clear the focused text field |
+| `Enter` | Validate and save. Errors (empty name, bad port, duplicate name, …) are shown inline and the dialog stays open |
+| `Esc` | Cancel without saving |
+| `Alt+Q`, `Ctrl+C` | Quit |
+
+Editing a host's Name renames it. If a search filter is active when you save, the filter
+is cleared only when the saved host no longer matches it (so the host you just saved
+stays visible).
+
+### Delete confirmation (`d`)
+
+`y` / `Y` / `Enter` deletes the host from `hosts.toml` immediately; `n` / `N` / `Esc`
+cancels. Any other key is ignored.
+
+### Help (`?` from the host list)
+
+`Esc`, `Enter`, `?`, or `q` closes it. Any other key is ignored. `Alt+Q` / `Ctrl+C`
+still quit.
+
+### Terminal view (connected, or connecting / authenticating)
+
+| Key | Action |
+|---|---|
+| *macro keys* | Run the matching macro from `macros.toml` (checked first; see above) |
+| `F1` / `F2` / `F3` (default macros) | `git status --short --branch`⏎ / `history \| tail -20`⏎ / `clear`⏎ |
+| `Alt+T` | Cycle theme for this session and persist it as the global theme |
+| `Alt+C` | Disconnect and return to the host list |
+| `Alt+Q` | Quit `zack` (disconnects) |
+| `Shift+PageUp` / `Shift+PageDown` | Scroll back / forward one page |
+| `Shift+Home` / `Shift+End` | Jump to oldest line / back to live output |
+| everything else | Forwarded to the remote shell (arrows, function keys, `Tab`, `Esc`, `Ctrl+…`, UTF-8 typing, bracketed paste) |
+
+Pasting in the terminal view jumps back to live output and sends the pasted bytes
+unchanged. Typing any other key while scrolled back also returns to the live view before
+the key is processed. The status bar shows `scrollback +N` while scrolled back, and the
+macro hints (`F1 git status`, …) while macros are configured. The terminal pane leaves
+one row at the bottom for the status bar; resizing the window resizes the emulator and
+sends a PTY window-change to the server.
+
+The status bar shows: host name, `user@address:port`, connection state (connecting
+stage, `connected`, or `disconnected`), a transient message when one is active, the
+theme name, scrollback offset and macro hints.
+
+While the session is still connecting, a centred notice shows the stage (`Connecting…`,
+`Authenticating…`, `Opening shell…`). Keys typed before the shell is ready are dropped;
+macros pressed before then show the warning `Not connected.`
+
+### Authentication prompts
+
+| Key | Action |
+|---|---|
+| printable characters | Append to the secret (rendered as `*`; pasted text is accepted too) |
+| `Backspace` | Delete last character |
+| `Ctrl+U` | Clear the entered secret |
+| `Enter` | Submit |
+| `Esc` | Cancel: for a key passphrase, skip that key and continue the chain; for a password prompt, abort authentication |
+
+Passphrase prompts are retried up to 3 times before that key is skipped. Password prompts
+allow up to 3 attempts. The prompt title distinguishes `SSH key passphrase` from `SSH
+password`; the message explains which file or account is being unlocked. `Alt+Q` and
+`Alt+C` close the whole session (`Alt+C` returns to the host list).
+
+### Session ended
+
+When the connection fails or closes, a dialog shows the title (`Session ended` or
+`Connection failed`), the reason, and the endpoint:
+
+| Key | Action |
+|---|---|
+| `R` / `r` | Reconnect with the same host configuration (including its theme) |
+| `H` / `h` / `Esc` | Return to the host list |
+| `Q` / `q` | Quit |
+
+`Alt+Q` and `Alt+C` work here too.
+
+---
+
+## Testing status
+
+Automated coverage (all green with `cargo test`):
+
+- **Unit tests** (`src/**`, 95 passing): config bootstrap/round-trips/strict validation,
+  macro parsing and chord normalization, xterm key encoding, theme parsing and lookup,
+  terminal emulator/scrollback/renderer, UI layout helpers, logging initialisation, CLI
+  parsing/resolution/`--list` output, and headless `App` tests driving real key and
+  session events against a ratatui `TestBackend` (host CRUD, search, favorites, edit
+  validation, overlays, paste routing, auth prompts, theme cycling and persistence
+  failure, scrollback, macros, session lifecycle).
+- **Integration tests** (`tests/ssh_integration.rs`, 7 passing): an in-process `russh`
+  mock server exercises the real client task — agent-less key auth chain and password
+  fallback, passphrase prompting, PTY request and shell echo/data round-trips, resize,
+  clean disconnect and auth failure/cancel.
+
+**Not verified manually against a real remote `sshd`:** the development environment had
+no reachable SSH daemon, so real-world interoperability (a production OpenSSH server,
+hardware-backed ssh-agent, encrypted OpenSSH key formats, terminal-specific escape
+sequences) was not exercised by hand. Treat v0.1 as tested against the mock server and
+headless UI rather than field-proven.
+
+Known limitations:
+
+- Terminal rendering draws one glyph per cell; east-asian wide characters and combining
+  marks are not laid out specially inside the terminal pane (the UI chrome does use
+  `unicode-width` for truncation and wrapping).
+- No mouse support, splits, port forwarding or SFTP.
+- Scrollback is capped at 5000 lines in memory and is not persisted.
+- The log file is appended forever; rotate or delete it yourself.
+
+---
+
+## Roadmap
+
+- Real-host hardening pass (OpenSSH interop matrix, key formats, agent on all platforms).
+- Rotating logs and a `log` configuration key.
+- More macro actions (delay, literal key chords, macro variables) and action chaining.
+- Per-host environment / startup command and jump-host (ProxyJump) support.
+- Session tabs or split panes; optional mouse wheel scrolling.
+- Import hosts from `~/.ssh/config`; optional `known_hosts` update on first connect.
+- SFTP side panel, port-forward manager, and a plugin API for custom actions.
+
+---
+
+## Decisions
+
+Design choices made while building v0.1, and why:
+
+- **Own terminal renderer instead of `tui-term`.** The first plan was to render the
+  `vt100` screen through `tui-term`. Its current release pins `vt100` 0.16, which has no
+  public resize or scrollback-length API, and its `Screen` trait is incompatible with
+  `vt100` 0.18. ZackSSH therefore uses `vt100` 0.18.1 directly with a small renderer
+  (`src/term/renderer.rs`) that maps default colors to the theme, palette indices 0–15 to
+  the theme palette, and leaves 256-color indices ≥ 16 and RGB untouched. The cursor is
+  drawn as an inverted cell or a `█` block using the theme cursor color.
+- **`vt100` 0.18 details are walled off in `src/term/emulator.rs`.** `Parser::new` and
+  `set_size` take `NonZeroU16` (dimensions are clamped to at least 1), the scrollback is
+  configured for 5000 lines, `cursor_position()` is a drawing coordinate that must be
+  offset by the scrollback amount, and a blank cell's contents are empty. Isolating these
+  keeps the rest of the app independent of the crate's quirks.
+- **Decoupled architecture.** Input, session I/O and UI communicate through unbounded
+  `tokio::mpsc` channels; nothing blocks the UI thread. Every user-visible effect is
+  funnelled through the central `Action` enum so macros and built-in shortcuts share one
+  dispatch path, and future features can add actions without touching the event loop.
+  Session events carry a session id; events from superseded sessions are ignored.
+- **Config is split by concern.** `hosts.toml`, `macros.toml`, `config.toml` and
+  `themes/*.toml` are separate files so hand-editing, sharing and version-controlling
+  each is easy. All structs use `deny_unknown_fields`: a typo like `lable` fails loudly
+  instead of silently disabling a macro.
+- **Bootstrap never overwrites user files.** Missing default files are written on first
+  run; existing ones are left alone. Writes are atomic (temp file + rename).
+- **Fatal vs. non-fatal config errors.** Broken `hosts.toml`, `macros.toml` or
+  `config.toml` stop startup before the terminal is switched to raw mode, with the file
+  path in the message. A broken custom theme only disables that theme; a warning is
+  logged, printed to stderr and shown briefly in the status bar.
+- **Configuration directory discovery.** `--config-dir` (when non-empty) wins, then
+  `ZACKSSH_CONFIG_DIR`, then the platform config directory returned by `dirs`
+  (`~/.config/zackssh` on Linux, `Application Support` on macOS, `%APPDATA%` on Windows).
+  The platform differences are inherent to `dirs`.
+- **Auth chain semantics.** `agent` and `key` run: ssh-agent → key file → password
+  prompt. With `agent`, default key files `~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`,
+  `~/.ssh/id_rsa` are tried in that order. With `key`, the configured key is tried right
+  after the agent. Missing agents, unreadable keys and unloaded keys are skipped. A
+  wrong passphrase may be retried up to 3 times, after which the key is skipped; `Esc` at
+  a passphrase prompt skips the key, `Esc` at the password prompt aborts authentication.
+  A password prompt allows up to 3 attempts. `password` auth skips straight to the
+  prompt. Disconnecting during authentication stops it cleanly.
+- **Host keys are checked read-only.** The client consults `~/.ssh/known_hosts` via
+  `russh`'s checker. A matching key is accepted; an unknown host is accepted with a
+  trust-on-first-use warning in the log, but nothing is written back to `known_hosts`
+  (v0.1 does not modify your SSH files). A *changed* host key refuses the connection, and
+  so do unreadable/invalid `known_hosts` entries. With no home directory, the check is
+  skipped with a warning.
+- **`send.newline` defaults to `false`.** Typing command text without executing it is
+  the least surprising literal reading of "type this text"; commands that should run set
+  `newline = true`, as the default macros do.
+- **Macros come first.** In the terminal view the order is: macro match → built-in
+  shortcut → scroll-to-bottom if scrolled → key encoding/forwarding. A macro may
+  therefore replace any key, including app shortcuts; an empty `actions` list swallows
+  the key. Macro execution stops after `Quit`/`ShowHosts` or if the mode changes.
+- **App shortcuts stay out of the shell's way.** Built-ins use only `Alt` and
+  `Shift` (`Alt+Q`, `Alt+C`, `Alt+T`, `Shift+PageUp/PageDown/Home/End`), leaving `F1`–`F12`
+  and every `Ctrl` combination free for macros and for the remote shell. In particular
+  `Ctrl+S`/`Ctrl+Q` (XON/XOFF) and `Ctrl+C` are forwarded untouched in the terminal.
+  Ctrl+C is only a quit shortcut in the host list and its dialogs.
+- **Alt+T needs an explicit rule because of Shift normalization.** Crossterm reports an
+  uppercase letter as `Shift + lowercase letter`, so chords are normalized the same way:
+  `Alt+Q` means Alt+Shift+q but `Alt+q` means Alt+q. This is consistent everywhere but
+  surprising if you expect `Alt+Q` and `Alt+q` to be the same; the README and the default
+  `macros.toml` comment call it out. Override quit with `key = "Alt+q"`.
+- **Session theme override + global persistence.** Pressing `Alt+T` in a session applies
+  to that session immediately (a host's `theme` override would otherwise mask the global
+  setting) and also saves the choice as the global theme, so the preference carries to
+  the next session and the host list. Host-based overrides still take precedence over the
+  global theme for hosts that define one. `Alt+T` is deliberately inactive while a dialog
+  or prompt is open so a theme change can't hide the thing you are answering.
+- **Returning to the host list clears transient state.** `Alt+C` (or `H`/`Esc` on the
+  session-ended dialog) disconnects, invalidates the session id so late events are
+  ignored, clears the search query and overlay, resets the session theme override, and
+  places the selection on the host you just left.
+- **Session-ended dialog keys do what they say.** `Esc` and `H` both call `show_hosts()`
+  (matching the dialog text "Esc returns to the host list."); `R` reconnects with the
+  saved config and host theme; `Q` quits.
+- **Scrolling follows familiar terminal conventions.** `Shift+PageUp/PageDown` page
+  through the ring, `Shift+Home` jumps to the oldest line, `Shift+End` returns to live.
+  Any forwarded key snaps back to the live view first; the status bar shows
+  `scrollback +N` when not at the bottom. Scrolling uses `Shift` because bare
+  `PageUp`/`Home` are forwarded to full-screen programs (less, vim, tmux).
+- **Search is simple and predictable.** Every whitespace-separated term must appear
+  (case-insensitively) somewhere in the host's name, address, user, or labels; favorites
+  sort first, then alphabetical. Changing the query resets the selection to the top.
+- **`--list` is script-friendly.** One tab-separated line per host with a leading `*`
+  for favorites, then name, `user@address:port`, auth label, and `theme=<id>` or
+  `theme=-` when unset; an empty store prints one human-readable line. No TUI, no
+  logging, no config writes beyond bootstrap.
+- **File-only logging, no rotation in v0.1.** A TUI cannot share stdout/stderr with log
+  lines without corrupting the display, so logs always go to `logs/zackssh.log`.
+  `ZACKSSH_LOG` is checked before `RUST_LOG` and the default filter keeps `russh` noise
+  at warning level. Rotation is a roadmap item.
+- **Paste handling is context-aware.** Terminal paste sends raw bytes (after snapping to
+  live output); prompt paste appends non-control characters; host editor paste types
+  non-control characters into the focused text field; search paste appends to the query;
+  other dialogs ignore paste.
+- **`hide_cursor` + own cursor.** The real terminal cursor is hidden so it cannot fight
+  the emulated cursor drawn inside the terminal pane by the renderer.
+
+---
+
+## License
+
+MIT OR Apache-2.0.
