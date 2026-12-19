@@ -18,7 +18,7 @@ struct Item {
     bold: bool,
 }
 
-/// Render the status bar. `wide` selects the Termius-style leading state dot;
+/// Render the status bar. `wide` selects the wide-layout leading state dot;
 /// the compact layout keeps the original edge-to-edge layout so every column
 /// is available for the session state and transient message.
 pub(crate) fn render(

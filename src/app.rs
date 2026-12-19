@@ -1539,7 +1539,7 @@ auth = { type = "password" }
         let rows = render(&mut app);
 
         assert!(rows[0].starts_with("ZackSSH"), "{:?}", rows[0]);
-        assert!(rows[0].ends_with("theme: Termius Dark"), "{:?}", rows[0]);
+        assert!(rows[0].ends_with("theme: Zack Dark"), "{:?}", rows[0]);
         assert!(rows[1].starts_with("/ Search hosts… (press /)"), "{:?}", rows[1]);
         assert!(rows[1].ends_with("3/3 hosts"), "{:?}", rows[1]);
         assert!(rows[2].chars().all(|ch| ch == '─'), "{:?}", rows[2]);
@@ -2445,7 +2445,7 @@ auth = { type = "password" }
         assert!(bar.contains("homelab"), "{bar:?}");
         assert!(bar.contains("root@192.168.1.50:22"), "{bar:?}");
         assert!(bar.contains("connected"), "{bar:?}");
-        assert!(bar.contains("theme: Termius Dark"), "{bar:?}");
+        assert!(bar.contains("theme: Zack Dark"), "{bar:?}");
         assert!(bar.contains("F1 git status"), "{bar:?}");
         assert!(bar.contains("F2 history"), "{bar:?}");
         assert!(bar.contains("F3 clear"), "{bar:?}");
@@ -2533,7 +2533,7 @@ auth = { type = "password" }
         assert!(matches!(app.overlay, Some(Overlay::SessionEnded(_))));
         tap(&mut app, alt('t'));
         assert!(matches!(app.overlay, Some(Overlay::SessionEnded(_))));
-        assert_eq!(app.settings.theme, "termius-dark");
+        assert_eq!(app.settings.theme, "zack-dark");
         assert_eq!(app.theme_id(), "dracula");
         assert!(drain(&mut rx).is_empty());
 
@@ -2543,7 +2543,7 @@ auth = { type = "password" }
         assert!(app.overlay.is_none());
         assert!(app.terminal.is_none());
         assert_eq!(app.selected_host().unwrap().name, "prod-web-1");
-        assert_eq!(app.theme_id(), "termius-dark");
+        assert_eq!(app.theme_id(), "zack-dark");
         assert!(drain(&mut rx).is_empty());
 
         // Connecting again and failing shows the failure dialog.
@@ -3036,9 +3036,9 @@ actions = [ { type = "send", text = "override", newline = true } ]
         assert!(rows[23].ends_with("F3 clear"), "{:?}", rows[23]);
 
         tap(&mut app, alt('t'));
-        assert_eq!(app.theme_id(), "termius-dark");
-        assert_eq!(Settings::load(&app.paths.settings_file()).unwrap().theme, "termius-dark");
-        assert_eq!(app.visible_message().unwrap().text, "Theme: Termius Dark");
+        assert_eq!(app.theme_id(), "zack-dark");
+        assert_eq!(Settings::load(&app.paths.settings_file()).unwrap().theme, "zack-dark");
+        assert_eq!(app.visible_message().unwrap().text, "Theme: Zack Dark");
 
         tap(&mut app, alt('t'));
         assert_eq!(app.theme_id(), "dracula");
@@ -3064,9 +3064,9 @@ actions = [ { type = "send", text = "override", newline = true } ]
 
         // Host list Alt+T changes the global theme too.
         tap(&mut app, alt('t'));
-        assert_eq!(app.settings.theme, "termius-dark");
-        assert_eq!(app.theme_id(), "termius-dark");
-        assert_eq!(Settings::load(&app.paths.settings_file()).unwrap().theme, "termius-dark");
+        assert_eq!(app.settings.theme, "zack-dark");
+        assert_eq!(app.theme_id(), "zack-dark");
+        assert_eq!(Settings::load(&app.paths.settings_file()).unwrap().theme, "zack-dark");
     }
 
     #[test]
@@ -3096,8 +3096,8 @@ theme = "does-not-exist"
 "#;
         let (_dir, mut app) = test_app(hosts);
         start_session(&mut app, "odd");
-        assert_eq!(app.theme().id, "termius-dark");
-        assert_eq!(app.theme().name, "Termius Dark");
+        assert_eq!(app.theme().id, "zack-dark");
+        assert_eq!(app.theme().name, "Zack Dark");
         // Alt+T cycles from the theme actually in effect.
         tap(&mut app, alt('t'));
         assert_eq!(app.theme_id(), "dracula");
@@ -3402,7 +3402,7 @@ theme = "does-not-exist"
         }
     }
 
-    // ----- wide (Termius-style) layout ------------------------------------
+    // ----- wide layout ----------------------------------------------------
 
     #[test]
     fn wide_host_list_renders_sidebar_dashboard_tabbar_and_details() {
@@ -3437,7 +3437,7 @@ theme = "does-not-exist"
         // Sidebar footer: theme and primary action.
         assert!(rows[31].contains("n  New host"), "{:?}", rows[31]);
         assert!(rows[31].contains("? Help"), "{:?}", rows[31]);
-        assert!(rows[30].contains("Theme Termius Dark"), "{:?}", rows[30]);
+        assert!(rows[30].contains("Theme Zack Dark"), "{:?}", rows[30]);
         assert!(rows[30].contains("Alt+T"), "{:?}", rows[30]);
 
         // Dashboard header and host cards.

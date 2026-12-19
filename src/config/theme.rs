@@ -13,11 +13,11 @@ use serde::Deserialize;
 use thiserror::Error;
 
 /// Identifier of the theme used when nothing else is configured.
-pub const DEFAULT_THEME_ID: &str = "termius-dark";
+pub const DEFAULT_THEME_ID: &str = "zack-dark";
 
 /// Built-in themes, embedded into the binary with [`include_str!`].
 pub const BUILTIN_THEMES: &[(&str, &str)] = &[
-    ("termius-dark", include_str!("../themes/termius-dark.toml")),
+    ("zack-dark", include_str!("../themes/zack-dark.toml")),
     ("dracula", include_str!("../themes/dracula.toml")),
     ("solarized-dark", include_str!("../themes/solarized-dark.toml")),
 ];
@@ -153,7 +153,7 @@ impl Theme {
         let rgb = |r: u8, g: u8, b: u8| Color::Rgb(r, g, b);
         Self {
             id: DEFAULT_THEME_ID.to_owned(),
-            name: "Termius Dark".to_owned(),
+            name: "Zack Dark".to_owned(),
             fg: rgb(0xd8, 0xde, 0xe9),
             bg: rgb(0x16, 0x18, 0x21),
             cursor: rgb(0x7a, 0xa2, 0xf7),
@@ -380,7 +380,7 @@ mod tests {
     fn builtin_themes_parse_and_include_expected_ids() {
         let store = ThemeStore::builtin();
         assert!(store.warnings().is_empty());
-        for id in ["termius-dark", "dracula", "solarized-dark"] {
+        for id in ["zack-dark", "dracula", "solarized-dark"] {
             let theme = store.get(id).unwrap_or_else(|| panic!("missing built-in theme {id}"));
             assert_eq!(theme.palette.len(), PALETTE_LEN);
             assert_eq!(theme.id, id);
@@ -455,7 +455,7 @@ mod tests {
 
         let store = ThemeStore::load(dir.path());
         let ids: Vec<&str> = store.themes().iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["termius-dark", "dracula", "solarized-dark", "ocean"]);
+        assert_eq!(ids, ["zack-dark", "dracula", "solarized-dark", "ocean"]);
         assert_eq!(store.get("dracula").unwrap().name, "Dracula Custom");
         assert_eq!(store.get("ocean").unwrap().id, "ocean");
         assert_eq!(store.warnings().len(), 1);
@@ -468,10 +468,10 @@ mod tests {
         assert_eq!(store.resolve(Some("dracula")).id, "dracula");
         assert_eq!(store.resolve(Some("missing")).id, DEFAULT_THEME_ID);
         assert_eq!(store.resolve(None).id, DEFAULT_THEME_ID);
-        assert_eq!(store.next_id("termius-dark"), "dracula");
+        assert_eq!(store.next_id("zack-dark"), "dracula");
         assert_eq!(store.next_id("dracula"), "solarized-dark");
-        assert_eq!(store.next_id("solarized-dark"), "termius-dark");
-        assert_eq!(store.next_id("missing"), "termius-dark");
+        assert_eq!(store.next_id("solarized-dark"), "zack-dark");
+        assert_eq!(store.next_id("missing"), "zack-dark");
     }
 
     #[test]

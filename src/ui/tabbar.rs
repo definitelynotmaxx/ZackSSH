@@ -1,4 +1,4 @@
-//! Termius-style tab bar at the top of the wide layout's main area.
+//! Tab bar at the top of the wide layout's main area.
 //!
 //! The active view is shown as a filled accent pill: `Home` while the host
 //! dashboard is open, or the session tab while connected. Inactive tabs sit

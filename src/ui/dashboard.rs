@@ -1,4 +1,4 @@
-//! Termius-style home dashboard for the wide layout: host cards on the left
+//! Home dashboard for the wide layout: host cards on the left
 //! and a details panel for the selected host on the right.
 
 use ratatui::buffer::Buffer;

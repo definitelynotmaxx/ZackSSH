@@ -2,7 +2,7 @@
 //!
 //! Two layouts exist:
 //!
-//! * **Wide** (`cols >= WIDE_MIN_WIDTH`): a Termius-style shell with a host
+//! * **Wide** (`cols >= WIDE_MIN_WIDTH`): a modern shell with a host
 //!   sidebar on the left, a one-column divider, a tab bar on top of the main
 //!   area and a status bar at the bottom of the main area.
 //! * **Compact**: the sidebar and tab bar collapse; the host list fills the
@@ -13,7 +13,7 @@
 
 use ratatui::layout::Rect;
 
-/// Minimum terminal width (columns) for the wide (Termius-style) layout.
+/// Minimum terminal width (columns) for the wide layout.
 pub const WIDE_MIN_WIDTH: u16 = 88;
 /// Width of the host sidebar in the wide layout.
 pub const SIDEBAR_WIDTH: u16 = 30;

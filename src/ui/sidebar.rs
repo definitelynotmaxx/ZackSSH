@@ -1,4 +1,4 @@
-//! Termius-style host sidebar for the wide layout.
+//! Host sidebar for the wide layout.
 //!
 //! The sidebar is always visible on wide terminals: in the host list it is the
 //! primary navigation (search, favorites, all hosts, new-host button), and in

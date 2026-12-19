@@ -27,7 +27,7 @@ use crate::term::renderer::fill_style;
 
 /// Paint the whole frame for `app`.
 ///
-/// Wide terminals get the Termius-style shell (sidebar, tab bar, dashboard or
+/// Wide terminals get the wide shell (sidebar, tab bar, dashboard or
 /// terminal, status bar); narrower ones fall back to the compact full-width
 /// views. Overlays are painted on top after dimming the backdrop.
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
