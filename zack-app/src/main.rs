@@ -4,116 +4,158 @@
 
 //! ZackSSH desktop - a fast, modern SSH client.
 //!
-//! The GUI reuses the `zackssh` library (config, SSH sessions, terminal
-//! emulation) and talks to it only through channels, so the UI thread never
-//! blocks on network I/O.
+//! One executable plays two roles. Without arguments it opens the dashboard, a
+//! host manager. Every SSH session gets its own OS process and native window,
+//! started with `--connect <HOST>`; connecting begins in the constructor while
+//! the first frame is laid out. In Ready mode the dashboard also lives in the
+//! system tray and launches terminal windows directly from its menu.
 //!
 //! Release builds use the Windows GUI subsystem, so launching `zack-app.exe`
 //! never opens a console window (and never starts the `zack` CLI).
 
 mod app;
+mod autostart;
+mod connect;
+mod icon;
 mod session;
 mod terminal;
 mod theme;
+mod tray;
 mod widgets;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
+use zackssh::config::{ConfigPaths, HostStore, Settings, ThemeStore};
 
 fn main() -> eframe::Result {
-    let config_dir = parse_config_dir();
+    let args = Args::parse();
+    let paths = resolve_paths(args.config_dir.clone());
+    match args.connect {
+        Some(name) => run_connect(paths, &name),
+        None => run_dashboard(paths, args.minimized, args.config_dir),
+    }
+}
+
+/// Command-line options.
+struct Args {
+    config_dir: Option<PathBuf>,
+    connect: Option<String>,
+    minimized: bool,
+}
+
+impl Args {
+    /// Parse `--config-dir <DIR>`, `--connect <HOST>` (or `--flag=value` forms)
+    /// and `--minimized`.
+    fn parse() -> Self {
+        let mut parsed = Self { config_dir: None, connect: None, minimized: false };
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            if let Some(value) = arg.strip_prefix("--config-dir=") {
+                if !value.is_empty() {
+                    parsed.config_dir = Some(PathBuf::from(value));
+                }
+            } else if arg == "--config-dir" {
+                if let Some(value) = args.next() {
+                    parsed.config_dir = Some(PathBuf::from(value));
+                }
+            } else if let Some(value) = arg.strip_prefix("--connect=") {
+                if !value.is_empty() {
+                    parsed.connect = Some(value.to_owned());
+                }
+            } else if arg == "--connect" {
+                if let Some(value) = args.next() {
+                    parsed.connect = Some(value);
+                }
+            } else if arg == "--minimized" {
+                parsed.minimized = true;
+            }
+        }
+        parsed
+    }
+}
+
+/// Resolve the configuration directory; discovery honours
+/// `ZACKSSH_CONFIG_DIR` and the platform default.
+fn resolve_paths(config_dir: Option<PathBuf>) -> ConfigPaths {
+    match config_dir {
+        Some(dir) => ConfigPaths::from_dir(dir),
+        None => ConfigPaths::discover()
+            .unwrap_or_else(|_| ConfigPaths::from_dir(std::env::temp_dir().join("zackssh"))),
+    }
+}
+
+/// Run the host dashboard (the main window).
+fn run_dashboard(
+    paths: ConfigPaths,
+    minimized: bool,
+    config_dir: Option<PathBuf>,
+) -> eframe::Result {
+    let _ = paths.ensure_dirs();
+    let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
+    let hosts = HostStore::load(&paths.hosts_file()).map_err(|err| err.to_string());
+    // Refresh the autostart command so it points at this executable.
+    if settings.autostart {
+        let _ = autostart::apply(true);
+    }
+    let start_hidden = minimized && settings.ready_mode && tray::SUPPORTED;
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ZackSSH")
             .with_app_id("zackssh")
             .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size([780.0, 500.0])
-            .with_icon(Arc::new(app_icon())),
+            .with_min_inner_size([820.0, 520.0])
+            .with_icon(Arc::new(icon::window_icon()))
+            .with_visible(!start_hidden),
         ..Default::default()
     };
+    let init = app::DashboardInit { paths, settings, hosts, config_dir };
 
     eframe::run_native(
         "ZackSSH",
         options,
         Box::new(move |cc| {
-            let app = app::ZackApp::new(cc, config_dir)?;
+            let app = app::ZackApp::new(cc, init)?;
             Ok(Box::new(app) as Box<dyn eframe::App>)
         }),
     )
 }
 
-/// Parse `--config-dir <DIR>` or `--config-dir=<DIR>` from the command line.
-/// When absent, configuration discovery honours `ZACKSSH_CONFIG_DIR` and the
-/// platform default.
-fn parse_config_dir() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if let Some(value) = arg.strip_prefix("--config-dir=") {
-            if !value.is_empty() {
-                return Some(PathBuf::from(value));
-            }
-        } else if arg == "--config-dir" {
-            return args.next().map(PathBuf::from);
-        }
-    }
-    None
-}
+/// Run a dedicated terminal window for one saved host.
+fn run_connect(paths: ConfigPaths, name: &str) -> eframe::Result {
+    let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
+    let themes = ThemeStore::load(&paths.themes_dir());
+    let host = match HostStore::load(&paths.hosts_file()) {
+        Ok(store) => match store.get(name) {
+            Some(host) => Ok(host.clone()),
+            None => Err(format!("The host \"{name}\" is not saved in this configuration.")),
+        },
+        Err(err) => Err(format!("Could not load hosts: {err}")),
+    };
+    let title = match &host {
+        Ok(host) => format!("ZackSSH - {}", host.name),
+        Err(_) => format!("ZackSSH - {name}"),
+    };
 
-// -- Window icon -------------------------------------------------------------
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_app_id("zackssh")
+            .with_inner_size([980.0, 640.0])
+            .with_min_inner_size([560.0, 360.0])
+            .with_icon(Arc::new(icon::window_icon())),
+        ..Default::default()
+    };
+    let init = connect::ConnectInit { settings, themes, host };
 
-/// The window icon: a rounded accent tile with a terminal prompt, rasterized
-/// at startup so no image format decoder is needed.
-fn app_icon() -> egui::IconData {
-    const SIZE: usize = 64;
-    const ACCENT: [f32; 3] = [0x7a as f32, 0xa2 as f32, 0xf7 as f32];
-    const GLYPH: [f32; 3] = [0x12 as f32, 0x15 as f32, 0x20 as f32];
-
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
-    let (pixels, _) = rgba.as_chunks_mut::<4>();
-    for (y, row) in pixels.as_chunks_mut::<SIZE>().0.iter_mut().enumerate() {
-        for (x, pixel) in row.iter_mut().enumerate() {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let tile = rounded_rect_coverage(px, py, 32.0, 32.0, 28.0, 14.0);
-            let prompt = [
-                capsule_coverage(px, py, 20.0, 22.0, 31.0, 32.0, 3.0),
-                capsule_coverage(px, py, 31.0, 32.0, 20.0, 42.0, 3.0),
-                capsule_coverage(px, py, 35.0, 42.0, 45.0, 42.0, 3.0),
-            ]
-            .into_iter()
-            .fold(0.0f32, f32::max)
-            .min(tile);
-            let mut rgb = [0u8; 3];
-            for (channel, slot) in rgb.iter_mut().enumerate() {
-                *slot =
-                    (ACCENT[channel] + (GLYPH[channel] - ACCENT[channel]) * prompt).round() as u8;
-            }
-            *pixel = [rgb[0], rgb[1], rgb[2], (tile * 255.0).round() as u8];
-        }
-    }
-    egui::IconData { rgba, width: SIZE as u32, height: SIZE as u32 }
-}
-
-/// Anti-aliased coverage of a rounded square centered at `(cx, cy)`.
-fn rounded_rect_coverage(px: f32, py: f32, cx: f32, cy: f32, half: f32, radius: f32) -> f32 {
-    let qx = (px - cx).abs() - (half - radius);
-    let qy = (py - cy).abs() - (half - radius);
-    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    let dist = outside + qx.max(qy).min(0.0) - radius;
-    (0.5 - dist).clamp(0.0, 1.0)
-}
-
-/// Anti-aliased coverage of a thick line segment with round caps.
-fn capsule_coverage(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, half_width: f32) -> f32 {
-    let vx = bx - ax;
-    let vy = by - ay;
-    let wx = px - ax;
-    let wy = py - ay;
-    let t = ((wx * vx + wy * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
-    let dx = wx - vx * t;
-    let dy = wy - vy * t;
-    let dist = (dx * dx + dy * dy).sqrt() - half_width;
-    (0.5 - dist).clamp(0.0, 1.0)
+    eframe::run_native(
+        "ZackSSH",
+        options,
+        Box::new(move |cc| {
+            let app = connect::ConnectApp::new(cc, init)?;
+            Ok(Box::new(app) as Box<dyn eframe::App>)
+        }),
+    )
 }

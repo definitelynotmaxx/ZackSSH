@@ -22,7 +22,7 @@
 <br>
 <br>
 
-<img src="assets/screenshot-dashboard.png" alt="ZackSSH desktop app: host sidebar, host cards and status bar in the Zack Dark theme" width="100%">
+<img src="assets/screenshot-dashboard.png" alt="ZackSSH desktop app: sidebar, host cards and status bar in the Zack Dark theme" width="100%">
 
 </div>
 
@@ -33,6 +33,10 @@
 - **Two front-ends, one config.** The desktop app (`zack-app`) and the terminal client (`zack`)
   are built on the same library and read the same `hosts.toml`, `macros.toml` and themes.
   Add a host in one, connect to it from the other.
+- **A window per connection.** Double-click a host in the dashboard and its SSH terminal opens
+  in its own window right away with the connection already starting. Turn on **Ready mode** to
+  keep ZackSSH in the Windows tray and open any saved host straight from the tray menu, even
+  when the main window is closed.
 - **Hotkey macros that type for you.** Bind `F1`–`F12`, `Ctrl`/`Alt` chords to commands and
   send them to the remote shell without leaving the keyboard. Defaults: `F3` = `clear`,
   `F1` = `git status --short --branch`, `F2` = `history | tail -20`.
@@ -62,8 +66,9 @@ The installer is a per-user install — no UAC prompt, no admin rights:
 - Ships both `zack-app.exe` (GUI) and `zack.exe` (CLI) and adds the install folder to your
   user `PATH`, so a new terminal can run `zack` right away. Uninstalling removes the `PATH`
   entry.
-- Writes nothing to the registry except the uninstall and `PATH` entries; your config lives
-  in `%APPDATA%\zackssh`.
+- Your config lives in `%APPDATA%\zackssh`. The uninstall and `PATH` entries are the only
+  registry writes unless you enable **Start with Windows** in Settings, which adds one
+  per-user autostart value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - Wizard in English and German. At the end only the GUI is launched — no console window.
 
 Unattended install:
@@ -111,9 +116,14 @@ cargo install --path .
 ## Quickstart
 
 **Desktop app:** launch `zack-app` (or **ZackSSH** from the Start Menu). Click **New host**,
-fill in name, address, port, user and auth method, save — then click the host card and press
-**Connect** (or double-click the host in the sidebar). Type in the terminal; `F3` runs
-`clear`. When a session drops, **Reconnect** re-opens it with the same host and size.
+fill in name, address, port, user and auth method, save. **Double-click a host card** (or a row
+in the sidebar, or use its **...** menu) to open a dedicated terminal window for that host — it
+starts connecting immediately and can be tiled next to other sessions. Type in the terminal;
+`F3` runs `clear`. When a session drops, **Reconnect** re-opens it with the same host and size.
+The gear button opens **Settings** (theme, terminal text size, Ready mode, Start with Windows).
+With **Ready mode** on, closing the dashboard keeps ZackSSH in the system tray; click the tray
+icon for a menu of all hosts that opens terminals directly, plus **Open ZackSSH**, **Settings**
+and **Quit**. **Start with Windows** launches the app hidden in the tray when you sign in.
 
 **CLI:**
 
@@ -289,17 +299,23 @@ session override (`Alt+T` while connected) → host `theme` override → global 
 
 In the CLI host list `Alt+T` cycles the global theme and persists it to `config.toml`. In a
 session `Alt+T` cycles the session override *and* saves the choice globally. In the desktop
-app the theme button in the status bar cycles themes and saves the choice. If saving fails,
-the theme still changes in memory and the CLI status bar reports
-`Theme: <name> (not saved: <error>)`.
+app **Settings** chooses the global theme (previewed live, kept on Save, reverted on Cancel);
+the per-host override lives in the host editor. If saving fails, the theme still changes in
+memory and the CLI status bar reports `Theme: <name> (not saved: <error>)`.
 
 ### `config.toml`
 
 ```toml
-theme = "zack-dark"
+theme = "zack-dark"           # active theme id (built-in or custom file stem)
+terminal_font_size = 14.0     # terminal text size in points, 8.0..=32.0
+ready_mode = false            # keep running in the Windows tray after closing the window
+autostart = false             # start hidden in the tray at sign-in (requires ready_mode)
 ```
 
-Only `theme` is recognised; anything else is rejected. A missing file means defaults.
+Older files that only contain `theme` still load; omitted fields use the defaults shown above.
+Unknown keys are rejected, and `terminal_font_size` must be finite and within `8.0..=32.0`.
+The desktop app's **Settings** dialog edits all four fields and writes the file atomically. A
+missing file means defaults.
 
 ### Logging
 
@@ -323,22 +339,27 @@ Logs go to file only, never to stdout/stderr (which would corrupt the TUI):
 
 | Input | Action |
 |---|---|
-| Click a host in the sidebar / on a card | Select it (details bar shows endpoint, auth, theme, favorite) |
-| Double-click a host in the sidebar / on a card | Connect immediately |
-| **Connect** (details bar) | Open a session tab for the selected host |
-| **Edit** / `n` / **New host** | Host editor (name, address, port, user, auth, key path, favorite, theme override) |
-| **Delete** / trash icon | Delete confirmation |
-| Star icon | Toggle favorite |
+| Double-click a host card / sidebar row | Open a dedicated terminal window for that host |
+| Single click a host | Select it (highlight) |
+| Card star button | Toggle favorite (favorites sort first and appear in the tray menu first) |
+| Card **...** menu | Open terminal / Edit host / favorite toggle / Delete host |
+| Filter pills **All / Favorites / Other** | Filter the host grid |
+| **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, favorite, theme override) |
+| **Delete host** | Delete confirmation |
 | Search field | Filter hosts live (name, address, user, auth, theme; favorites first) |
+| Sidebar gear | Settings: global theme, terminal text size, Ready mode, Start with Windows |
+| Terminal window **Reconnect** / **Close window** | On a dropped session: reconnect with the same config, or close the window |
+| Terminal window **Cancel** | Abort a connection attempt or a pending auth prompt |
+| `Enter` in terminal auth prompt | Submit passphrase / password (masked field; `Esc` cancels) |
 | Mouse wheel in terminal | Scroll back / forward through the 5000-line scrollback |
-| `Enter` in auth prompt | Submit passphrase / password (masked field; `Esc` cancels) |
-| **Reconnect** / **Close tab** | On a dropped session: reconnect with the same config, or close the tab |
-| Status bar `−` `14` `+` | Terminal text size |
-| Status bar theme button | Cycle global theme and save it |
+| Close the dashboard with Ready mode on | Hide to the system tray; pick a host or **Quit ZackSSH** from the tray menu |
 
-Sessions run on a Tokio runtime and stream events to the UI thread, so the window never
-blocks on network I/O. Resizing the window resizes the emulator and sends a PTY
-`window-change` to the server using the visible viewport.
+Each terminal window is a separate OS process (`zack-app --connect <HOST>`) with its own Tokio
+runtime and PTY. The SSH session is created in the window constructor, so the connection is
+already being negotiated while the first frame is laid out. The dashboard never blocks on
+network I/O; in Ready mode closing it sends `CancelClose` and hides the window, and tray menu
+clicks are handled in `egui`'s logic pass even while hidden. Resizing a terminal window
+resizes the emulator and sends a PTY `window-change` to the server using the visible viewport.
 
 ### CLI
 
@@ -406,8 +427,10 @@ returns to the host list, `Q` quits. `Alt+Q` and `Alt+C` work here too.
 | `--config-dir <DIR>` | Configuration directory (overrides `ZACKSSH_CONFIG_DIR`) |
 | `--list` | Print saved hosts (`*` marks favorites; tab-separated: marker, name, `user@address:port`, auth label, `theme=<id or ->`) and exit |
 
-`zack-app` accepts `--config-dir <DIR>` as well. Errors in arguments or configuration are
-printed before the terminal is touched.
+`zack-app` also accepts `--config-dir <DIR>` and `--config-dir=<DIR>`, `--connect <HOST>` (or
+`--connect=<HOST>`) to open a terminal window for a saved host, and `--minimized` to start
+hidden in the tray when Ready mode is enabled (the autostart entry uses this). Errors in
+arguments or configuration are printed before the terminal is touched.
 
 ---
 
@@ -427,6 +450,14 @@ assets/       README images
   button, icon, card and dialog is painted with vector shapes and the bundled **Inter**
   font (SIL OFL), so the UI looks the same on every machine and never depends on symbol
   fonts or emoji.
+- **One process per terminal:** the dashboard spawns `zack-app --connect <HOST>` for every
+  session instead of hosting tabs. Windows are independent (close one without touching the
+  others), the connection starts during construction, and the tray menu opens terminals the
+  same way. The cost is one Tokio runtime per window, negligible next to the GPU context.
+  The tray icon uses `tray-icon` 0.24 (with `muda` menus) and the autostart entry uses
+  `winreg` 0.56 directly, so no extra shell process is needed. Both are Windows-only
+  dependencies; elsewhere Ready mode is disabled and the helpers are no-ops, so the crate
+  still builds on macOS and Linux.
 - **Terminal emulation:** `vt100` 0.18 directly with a small renderer (`src/term/renderer.rs`)
   for 16/256/truecolor, bold, dim, italic, underline, reverse, cursor, alt screen and scroll
   regions, plus a 5000-line scrollback ring. `tui-term` was evaluated and rejected: its
@@ -470,8 +501,9 @@ The workspace covers both crates. The test suite is grouped by the property it p
 - **Usability** — responsive wide/compact geometry at the 88-column boundary, dashboard,
   sidebar, tab bar, status bar, onboarding, live search, inline editor validation, help
   overlay and resize handling.
-- **Desktop app** — unit tests for key encoding in the embedded terminal; the GUI itself is
-  verified by compilation, clippy and manual testing in a real window.
+- **Desktop app** — unit tests for key encoding in the embedded terminal and the shared app
+  icon generator; the GUI, tray and installer are verified by compilation, clippy, a
+  headless release build and manual testing in a real window.
 - **Security** — auth prompts mask input and never render the secret; a rejected password
   never appears in a prompt or failure message; saved hosts have no secret field; the crate
   is `#![forbid(unsafe_code)]` and secrets are never written to the log.
@@ -519,6 +551,8 @@ regenerates the icon and wizard artwork (`installer\make-icon.ps1`) and invokes 
 - No mouse support in the CLI, no split panes, port forwarding or SFTP in v0.1.
 - Scrollback is capped at 5000 lines in memory and is not persisted.
 - The log file grows forever; rotate or delete it yourself.
+- Ready mode's tray icon and **Start with Windows** are Windows-only. On macOS and Linux the
+  dashboard and terminal windows work normally, but Ready mode stays off.
 - The Windows installer is unsigned, so SmartScreen may show a "Windows protected your PC"
   prompt on first run — choose **More info → Run anyway**.
 

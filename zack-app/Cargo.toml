@@ -19,3 +19,7 @@ ratatui = "0.30"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "net", "macros", "io-util"] }
 tracing = "0.1"
 vt100 = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.24.2", default-features = false }
+winreg = "0.56"

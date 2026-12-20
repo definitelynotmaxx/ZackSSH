@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke,
-    TextStyle, Visuals, vec2,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Painter,
+    Pos2, Rect, Shadow, Shape, Stroke, TextStyle, Visuals, vec2,
 };
 use zackssh::config::Theme;
 
@@ -250,18 +250,18 @@ impl Palette {
         let towards_light = if dark { Color32::WHITE } else { Color32::BLACK };
         let towards_dark = if dark { Color32::BLACK } else { Color32::WHITE };
 
-        let surface = mix(bg, towards_light, 0.05);
-        let raised = mix(bg, towards_light, 0.11);
-        let sidebar = mix(bg, towards_dark, if dark { 0.30 } else { 0.04 });
-        let input = mix(bg, towards_dark, if dark { 0.22 } else { 0.02 });
+        let surface = mix(bg, towards_light, if dark { 0.075 } else { 0.05 });
+        let raised = mix(bg, towards_light, if dark { 0.15 } else { 0.10 });
+        let sidebar = mix(bg, towards_dark, if dark { 0.40 } else { 0.045 });
+        let input = mix(bg, towards_dark, if dark { 0.30 } else { 0.025 });
 
         let fg = color(theme.ui.fg);
         let raw_dim = color(theme.ui.dim);
-        let dim = mix(raw_dim, fg, 0.34);
+        let dim = mix(raw_dim, fg, 0.45);
         let accent = color(theme.ui.accent);
         let error = color(theme.ui.error);
         let warning = color(theme.ui.warning);
-        let border = color(theme.ui.border);
+        let border = mix(color(theme.ui.border), fg, 0.18);
 
         Self {
             dark,
@@ -271,25 +271,56 @@ impl Palette {
             raised,
             input,
             border,
-            border_strong: mix(border, fg, 0.24),
+            border_strong: mix(border, fg, 0.32),
             fg,
             dim,
-            faint: raw_dim,
+            faint: mix(raw_dim, fg, 0.08),
             accent,
-            accent_hover: mix(accent, Color32::WHITE, 0.16),
-            accent_press: mix(accent, Color32::BLACK, 0.14),
+            accent_hover: mix(accent, Color32::WHITE, 0.18),
+            accent_press: mix(accent, Color32::BLACK, 0.16),
             on_accent: on_color(accent),
-            accent_soft: mix(surface, accent, if dark { 0.24 } else { 0.14 }),
+            accent_soft: mix(surface, accent, if dark { 0.28 } else { 0.16 }),
             selection_bg: color(theme.ui.selection_bg),
             selection_fg: color(theme.ui.selection_fg),
             error,
             success: color(theme.ui.success),
             warning,
-            error_soft: mix(surface, error, 0.20),
+            error_soft: mix(surface, error, 0.24),
             term_bg: color(theme.bg),
             term_fg: color(theme.fg),
             cursor: color(theme.cursor),
         }
+    }
+}
+
+/// Paint the dashboard backdrop: the base fill plus a soft accent glow in the
+/// top-right corner. Call with the full central-panel rect, margins included.
+pub fn paint_background(painter: &Painter, rect: Rect, palette: &Palette) {
+    painter.rect_filled(rect, CornerRadius::ZERO, palette.bg);
+
+    let mut mesh = Mesh::default();
+    let top_right = mix(palette.bg, palette.accent, if palette.dark { 0.10 } else { 0.05 });
+    let bottom_right = mix(palette.bg, palette.accent, if palette.dark { 0.035 } else { 0.02 });
+    mesh.colored_vertex(rect.left_top(), palette.bg);
+    mesh.colored_vertex(rect.right_top(), top_right);
+    mesh.colored_vertex(rect.right_bottom(), bottom_right);
+    mesh.colored_vertex(rect.left_bottom(), palette.bg);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+
+    let center = Pos2::new(rect.right() - rect.width() * 0.16, rect.top() + rect.height() * 0.02);
+    let radius = rect.width().max(rect.height()) * 0.62;
+    let alpha = if palette.dark { 3 } else { 2 };
+    let glow = Color32::from_rgba_unmultiplied(
+        palette.accent.r(),
+        palette.accent.g(),
+        palette.accent.b(),
+        alpha,
+    );
+    for step in 0..12u8 {
+        let scale = 0.30 + 0.70 * (f32::from(step) / 12.0);
+        painter.circle_filled(center, radius * scale, glow);
     }
 }
 

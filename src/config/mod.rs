@@ -8,7 +8,7 @@
 //! |------|---------|
 //! | `hosts.toml` | saved hosts |
 //! | `macros.toml` | hotkey macros |
-//! | `config.toml` | global settings (active theme) |
+//! | `config.toml` | global settings (theme, terminal font size, ready mode) |
 //! | `themes/*.toml` | custom themes |
 //! | `logs/` | log files |
 
@@ -140,17 +140,36 @@ impl ConfigPaths {
     }
 }
 
+/// Default terminal text size in points.
+pub const DEFAULT_TERMINAL_FONT_SIZE: f32 = 14.0;
+/// Smallest accepted terminal text size in points.
+pub const MIN_TERMINAL_FONT_SIZE: f32 = 8.0;
+/// Largest accepted terminal text size in points.
+pub const MAX_TERMINAL_FONT_SIZE: f32 = 32.0;
+
 /// Global settings persisted in `config.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct Settings {
     /// Id of the active theme (built-in id or a custom theme's file stem).
     pub theme: String,
+    /// Terminal text size in points (`8.0..=32.0`).
+    pub terminal_font_size: f32,
+    /// Keep the app in the system tray after its window is closed and offer
+    /// the saved hosts from the tray menu.
+    pub ready_mode: bool,
+    /// Start hidden in the tray when signing in to Windows.
+    pub autostart: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: DEFAULT_THEME_ID.to_owned() }
+        Self {
+            theme: DEFAULT_THEME_ID.to_owned(),
+            terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
+            ready_mode: false,
+            autostart: false,
+        }
     }
 }
 
@@ -166,6 +185,18 @@ impl Settings {
             return Err(ConfigError::Validation {
                 path: path.to_path_buf(),
                 message: "`theme` must not be empty".to_owned(),
+            });
+        }
+        if !settings.terminal_font_size.is_finite()
+            || !(MIN_TERMINAL_FONT_SIZE..=MAX_TERMINAL_FONT_SIZE)
+                .contains(&settings.terminal_font_size)
+        {
+            return Err(ConfigError::Validation {
+                path: path.to_path_buf(),
+                message: format!(
+                    "`terminal_font_size` must be between {MIN_TERMINAL_FONT_SIZE} and \
+                     {MAX_TERMINAL_FONT_SIZE}"
+                ),
             });
         }
         Ok(settings)
@@ -265,9 +296,34 @@ mod tests {
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.theme, DEFAULT_THEME_ID);
 
-        let custom = Settings { theme: "dracula".into() };
+        let custom = Settings {
+            theme: "dracula".into(),
+            terminal_font_size: 18.0,
+            ready_mode: true,
+            autostart: true,
+        };
         custom.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), custom);
+
+        // Older config files only contain `theme`; the new fields default.
+        fs::write(&path, "theme = \"dracula\"\n").unwrap();
+        let legacy = Settings::load(&path).unwrap();
+        assert_eq!(legacy.theme, "dracula");
+        assert_eq!(legacy.terminal_font_size, DEFAULT_TERMINAL_FONT_SIZE);
+        assert!(!legacy.ready_mode);
+        assert!(!legacy.autostart);
+
+        fs::write(&path, "theme = \"dracula\"\nterminal_font_size = 7.5\n").unwrap();
+        let err = Settings::load(&path).unwrap_err().to_string();
+        assert!(err.contains("terminal_font_size"), "{err}");
+
+        fs::write(&path, "theme = \"dracula\"\nterminal_font_size = 64.0\n").unwrap();
+        let err = Settings::load(&path).unwrap_err().to_string();
+        assert!(err.contains("terminal_font_size"), "{err}");
+
+        fs::write(&path, "theme = \"dracula\"\nterminal_font_size = nan\n").unwrap();
+        let err = Settings::load(&path).unwrap_err().to_string();
+        assert!(err.contains("terminal_font_size"), "{err}");
 
         fs::write(&path, "theme = \"\"\n").unwrap();
         let err = Settings::load(&path).unwrap_err().to_string();

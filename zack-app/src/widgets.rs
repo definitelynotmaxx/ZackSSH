@@ -5,7 +5,7 @@
 //! on symbol coverage in the system fonts.
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, Painter, Pos2, Rect, Response,
+    Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Margin, Painter, Pos2, Rect, Response,
     RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
 use zackssh::config::{AuthConfig, Host};
@@ -63,11 +63,34 @@ pub fn auth_label(host: &Host) -> &'static str {
     }
 }
 
+/// The accent used for a host's authentication method.
+pub fn auth_color(host: &Host, palette: &Palette) -> Color32 {
+    match host.auth {
+        AuthConfig::Agent => palette.success,
+        AuthConfig::Key { .. } => palette.accent,
+        AuthConfig::Password => palette.warning,
+    }
+}
+
 /// A rounded square avatar with initials, exactly filling `rect`.
 pub fn paint_avatar(painter: &Painter, rect: Rect, name: &str) {
     let color = avatar_color(name);
     let radius = CornerRadius::same((rect.width() * 0.30).round().clamp(4.0, 200.0) as u8);
     painter.rect_filled(rect, radius, color);
+    let size = (rect.width() * 0.38).clamp(10.0, 40.0);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        initials(name),
+        theme::semibold(size),
+        theme::on_color(color),
+    );
+}
+
+/// A circular avatar with initials, exactly filling `rect`.
+pub fn paint_avatar_round(painter: &Painter, rect: Rect, name: &str) {
+    let color = avatar_color(name);
+    painter.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, color);
     let size = (rect.width() * 0.38).clamp(10.0, 40.0);
     painter.text(
         rect.center(),
@@ -100,7 +123,9 @@ pub enum Icon {
     Pencil,
     Trash,
     Enter,
-    Sliders,
+    Gear,
+    Server,
+    Dots,
 }
 
 /// The ten points of a five-pointed star, clockwise from the top.
@@ -180,10 +205,33 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([p(-0.62, 0.0), p(0.36, 0.0)], stroke);
             painter.add(Shape::line(vec![p(0.0, -0.38), p(0.40, 0.0), p(0.0, 0.38)], stroke));
         }
-        Icon::Sliders => {
-            for (y, knob) in [(-0.44, -0.20), (0.0, 0.24), (0.44, -0.06)] {
-                painter.line_segment([p(-0.62, y), p(0.62, y)], stroke);
-                painter.circle_filled(p(knob, y), (r * 0.17).max(1.8), color);
+        Icon::Gear => {
+            painter.circle_stroke(c, r * 0.34, stroke);
+            for step in 0..8u8 {
+                let angle = std::f32::consts::FRAC_PI_4 * f32::from(step);
+                let (sin, cos) = angle.sin_cos();
+                painter.line_segment(
+                    [p(cos * 0.54, sin * 0.54), p(cos * 0.86, sin * 0.86)],
+                    Stroke::new(stroke.width * 1.15, color),
+                );
+            }
+        }
+        Icon::Server => {
+            let body = Rect::from_center_size(c, Vec2::splat(r * 1.24));
+            painter.rect_stroke(
+                body,
+                CornerRadius::same((r * 0.18).round().max(2.0) as u8),
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.line_segment([p(-0.44, -0.18), p(0.44, -0.18)], stroke);
+            painter.line_segment([p(-0.44, 0.18), p(0.44, 0.18)], stroke);
+            painter.circle_filled(p(-0.30, -0.42), (r * 0.09).max(1.0), color);
+            painter.circle_filled(p(-0.30, 0.42), (r * 0.09).max(1.0), color);
+        }
+        Icon::Dots => {
+            for y in [-0.46, 0.0, 0.46] {
+                painter.circle_filled(p(0.0, y), (r * 0.13).max(1.2), color);
             }
         }
     }
@@ -202,8 +250,6 @@ pub enum ButtonStyle {
     Ghost,
     /// Solid error fill; destructive confirmation.
     Danger,
-    /// Red text and icon on a tinted hover; destructive icon buttons.
-    DangerGhost,
 }
 
 struct ButtonSpec<'a> {
@@ -293,16 +339,6 @@ fn button_paint(style: ButtonStyle, palette: &Palette) -> ButtonPaint {
             hover_stroke: Color32::TRANSPARENT,
             fg: theme::on_color(palette.error),
             hover_fg: theme::on_color(palette.error),
-            ring: false,
-        },
-        ButtonStyle::DangerGhost => ButtonPaint {
-            fill: Color32::TRANSPARENT,
-            hover: palette.error_soft,
-            press: palette.error_soft,
-            stroke: Color32::TRANSPARENT,
-            hover_stroke: Color32::TRANSPARENT,
-            fg: palette.error,
-            hover_fg: palette.error,
             ring: false,
         },
     }
@@ -456,25 +492,6 @@ pub fn password_edit(ui: &mut Ui, value: &mut String, hint: &str, palette: &Pale
     })
 }
 
-/// A compact ghost button for the status bar (icon plus short label).
-pub fn small_button(ui: &mut Ui, label: &str, icon: Option<Icon>, palette: &Palette) -> Response {
-    let mut spec = ButtonSpec::text(label, ButtonStyle::Ghost);
-    spec.icon = icon;
-    spec.height = 26.0;
-    spec.font_size = 12.0;
-    spec.icon_size = 13.0;
-    draw_button(ui, spec, palette)
-}
-
-/// A compact ghost icon button for the status bar.
-pub fn small_icon_button(ui: &mut Ui, icon: Icon, tip: &str, palette: &Palette) -> Response {
-    let mut spec = ButtonSpec::icon(icon, ButtonStyle::Ghost);
-    spec.height = 26.0;
-    spec.width = Some(26.0);
-    spec.icon_size = 14.0;
-    draw_button(ui, spec, palette).on_hover_text(tip)
-}
-
 /// A search field with a leading magnifier icon.
 pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str, palette: &Palette) -> Response {
     styled_field(ui, Some(Icon::Search), palette, |ui| {
@@ -541,17 +558,6 @@ pub fn section_label(ui: &mut Ui, text: &str, palette: &Palette) {
     ui.label(RichText::new(text).font(theme::medium(10.5)).color(palette.faint));
 }
 
-/// A rounded pill used for metadata such as the authentication method.
-pub fn draw_pill(painter: &Painter, rect: Rect, text: &str, palette: &Palette) {
-    painter.rect_filled(rect, CornerRadius::same(Metrics::RADIUS_SM), palette.raised);
-    painter.text(rect.center(), Align2::CENTER_CENTER, text, theme::medium(10.5), palette.dim);
-}
-
-/// Width a pill needs for `text`.
-pub fn pill_width(painter: &Painter, text: &str) -> f32 {
-    painter.layout_no_wrap(text.to_owned(), theme::medium(10.5), Color32::WHITE).size().x + 14.0
-}
-
 /// A segmented picker. Returns `true` when the selection changed.
 pub fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
@@ -600,6 +606,167 @@ pub fn segmented<T: Copy + PartialEq>(
             });
         });
     changed
+}
+
+// -- Toggles and pills -------------------------------------------------------
+
+/// A compact switch. Returns `true` when the user flipped it.
+pub fn toggle(ui: &mut Ui, value: &mut bool, enabled: bool, palette: &Palette) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), Sense::click());
+    let response =
+        if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response };
+    let mut changed = false;
+    if enabled && response.clicked() {
+        *value = !*value;
+        changed = true;
+    }
+
+    let on = *value && enabled;
+    let radius = CornerRadius::same(11);
+    let fill = if on {
+        palette.accent
+    } else if enabled {
+        palette.raised
+    } else {
+        palette.input
+    };
+    let stroke = if on {
+        palette.accent
+    } else if enabled {
+        palette.border_strong
+    } else {
+        palette.border
+    };
+    let painter = ui.painter();
+    painter.rect(rect, radius, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    if response.has_focus() {
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, palette.accent), StrokeKind::Inside);
+    }
+    let knob_x = if on { rect.right() - 11.0 } else { rect.left() + 11.0 };
+    let knob = if !enabled {
+        palette.border_strong
+    } else if on {
+        Color32::WHITE
+    } else {
+        palette.faint
+    };
+    painter.circle_filled(Pos2::new(knob_x, rect.center().y), 8.0, knob);
+    changed
+}
+
+/// Width a status pill needs for `text`.
+pub fn status_pill_width(painter: &Painter, text: &str) -> f32 {
+    painter.layout_no_wrap(text.to_owned(), theme::medium(11.0), Color32::WHITE).size().x + 34.0
+}
+
+/// A tinted pill with a status dot and a short label.
+pub fn draw_status_pill(
+    painter: &Painter,
+    rect: Rect,
+    text: &str,
+    dot: Color32,
+    palette: &Palette,
+) {
+    let fill = blend(palette.surface, dot, 0.14);
+    let stroke = blend(palette.border, dot, 0.38);
+    painter.rect(
+        rect,
+        CornerRadius::same((rect.height() * 0.5).round() as u8),
+        fill,
+        Stroke::new(1.0, stroke),
+        StrokeKind::Inside,
+    );
+    painter.circle_filled(Pos2::new(rect.left() + 15.0, rect.center().y), 3.5, dot);
+    painter.text(
+        Pos2::new(rect.left() + 24.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        theme::medium(11.0),
+        blend(dot, palette.fg, 0.35),
+    );
+}
+
+/// A filter pill for the host grid, e.g. `All (4)`.
+pub fn filter_chip(
+    ui: &mut Ui,
+    label: &str,
+    count: usize,
+    dot: Color32,
+    selected: bool,
+    palette: &Palette,
+) -> Response {
+    let text = format!("{label} ({count})");
+    let font = theme::medium(12.0);
+    let text_width = ui.painter().layout_no_wrap(text.clone(), font.clone(), palette.fg).size().x;
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(text_width + 44.0, 32.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+
+    let painter = ui.painter();
+    let radius = CornerRadius::same(16);
+    let fill = if selected {
+        palette.accent_soft
+    } else if response.hovered() {
+        palette.raised
+    } else {
+        palette.surface
+    };
+    let stroke = if selected { palette.accent } else { palette.border };
+    painter.rect(rect, radius, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    painter.circle_filled(Pos2::new(rect.left() + 16.0, rect.center().y), 3.5, dot);
+    painter.text(
+        Pos2::new(rect.left() + 25.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font,
+        if selected { palette.fg } else { palette.dim },
+    );
+    response
+}
+
+/// A row in a context menu. Returns `true` when clicked.
+pub fn menu_item(
+    ui: &mut Ui,
+    label: &str,
+    icon: Option<Icon>,
+    danger: bool,
+    palette: &Palette,
+) -> bool {
+    let width = ui.available_width().max(180.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+
+    let painter = ui.painter();
+    if response.hovered() {
+        let fill = if danger { palette.error_soft } else { palette.raised };
+        painter.rect_filled(rect, CornerRadius::same(Metrics::RADIUS_SM), fill);
+    }
+    let color = if danger {
+        palette.error
+    } else if response.hovered() {
+        palette.fg
+    } else {
+        palette.dim
+    };
+    if let Some(icon) = icon {
+        paint_icon(
+            painter,
+            Rect::from_center_size(
+                Pos2::new(rect.left() + 17.0, rect.center().y),
+                Vec2::splat(14.0),
+            ),
+            icon,
+            color,
+        );
+    }
+    painter.text(
+        Pos2::new(rect.left() + 32.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular(12.5),
+        color,
+    );
+    response.clicked()
 }
 
 // -- Host widgets ------------------------------------------------------------
@@ -666,17 +833,30 @@ pub fn host_row(ui: &mut Ui, host: &Host, palette: &Palette, selected: bool) -> 
     response
 }
 
-/// The size of a dashboard host card.
-pub const CARD_SIZE: Vec2 = Vec2::new(236.0, 108.0);
+/// The interactive parts of a host card, in addition to the card itself.
+pub struct CardResult {
+    /// Clicking or double-clicking the card body.
+    pub response: Response,
+    /// The favorite-star button.
+    pub favorite: Response,
+    /// The overflow menu button (attach a popup to it).
+    pub menu: Response,
+}
 
-/// A host card for the dashboard grid. Returns its click response.
-pub fn host_card(ui: &mut Ui, host: &Host, palette: &Palette, selected: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(CARD_SIZE, Sense::click());
+/// A host card for the dashboard grid.
+pub fn host_card(
+    ui: &mut Ui,
+    host: &Host,
+    palette: &Palette,
+    selected: bool,
+    size: Vec2,
+) -> CardResult {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
 
     let hovered = response.hovered();
     let bg = if selected {
-        palette.accent_soft
+        blend(palette.surface, palette.accent, if palette.dark { 0.10 } else { 0.06 })
     } else if hovered {
         palette.raised
     } else {
@@ -689,76 +869,130 @@ pub fn host_card(ui: &mut Ui, host: &Host, palette: &Palette, selected: bool) ->
     } else {
         palette.border
     };
+    let border_width = if selected { 1.5 } else { 1.0 };
     let painter = ui.painter();
     painter.rect(
         rect,
         CornerRadius::same(Metrics::RADIUS_LG),
         bg,
-        Stroke::new(1.0, border),
+        Stroke::new(border_width, border),
         StrokeKind::Inside,
     );
 
     let avatar =
-        Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.top() + 14.0), Vec2::splat(36.0));
-    paint_avatar(painter, avatar, &host.name);
+        Rect::from_min_size(Pos2::new(rect.left() + 18.0, rect.top() + 18.0), Vec2::splat(40.0));
+    paint_avatar_round(painter, avatar, &host.name);
 
-    let text_left = rect.left() + 60.0;
-    let text_right = rect.right() - if host.favorite { 30.0 } else { 14.0 };
+    // Authentication pill in the top-right corner.
+    let auth = auth_color(host, palette);
+    let auth_text = auth_label(host);
+    let pill_width =
+        painter.layout_no_wrap(auth_text.to_owned(), theme::medium(10.5), palette.fg).size().x
+            + 32.0;
+    let pill = Rect::from_min_size(
+        Pos2::new(rect.right() - 18.0 - pill_width, rect.top() + 18.0),
+        Vec2::new(pill_width, 22.0),
+    );
+    painter.rect(
+        pill,
+        CornerRadius::same(11),
+        blend(palette.surface, auth, 0.14),
+        Stroke::new(1.0, blend(palette.border, auth, 0.35)),
+        StrokeKind::Inside,
+    );
+    painter.circle_filled(Pos2::new(pill.left() + 12.0, pill.center().y), 3.0, auth);
+    painter.text(
+        Pos2::new(pill.left() + 20.0, pill.center().y),
+        Align2::LEFT_CENTER,
+        auth_text,
+        theme::medium(10.5),
+        blend(auth, palette.fg, 0.35),
+    );
+
+    let text_left = rect.left() + 70.0;
+    let text_right = (pill.left() - 8.0).max(text_left + 40.0);
     let clip = Rect::from_min_max(
-        Pos2::new(text_left, rect.top() + 8.0),
-        Pos2::new(text_right.max(text_left + 20.0), rect.top() + 58.0),
+        Pos2::new(text_left, rect.top() + 12.0),
+        Pos2::new(text_right, rect.top() + 66.0),
     );
     let content = painter.with_clip_rect(clip);
     content.text(
-        Pos2::new(text_left, rect.top() + 26.0),
+        Pos2::new(text_left, rect.top() + 32.0),
         Align2::LEFT_CENTER,
         &host.name,
-        theme::medium(14.0),
+        theme::semibold(16.5),
         palette.fg,
     );
     content.text(
-        Pos2::new(text_left, rect.top() + 45.0),
+        Pos2::new(text_left, rect.top() + 53.0),
         Align2::LEFT_CENTER,
         host.endpoint(),
-        theme::regular(11.0),
+        theme::mono(11.5),
         palette.dim,
     );
 
-    if host.favorite {
-        let star = Rect::from_center_size(
-            Pos2::new(rect.right() - 22.0, rect.top() + 24.0),
-            Vec2::splat(14.0),
-        );
-        paint_icon(painter, star, Icon::StarFilled, palette.warning);
-    }
-
-    let label = auth_label(host);
-    let pill = Rect::from_min_size(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 29.0),
-        Vec2::new(pill_width(painter, label), 19.0),
+    // Hairline above the footer.
+    let divider_y = rect.bottom() - 40.0;
+    painter.line_segment(
+        [Pos2::new(rect.left() + 18.0, divider_y), Pos2::new(rect.right() - 18.0, divider_y)],
+        Stroke::new(1.0, palette.border),
     );
-    let pill_fill = if selected { palette.surface } else { palette.raised };
-    painter.rect_filled(pill, CornerRadius::same(Metrics::RADIUS_SM), pill_fill);
-    painter.text(pill.center(), Align2::CENTER_CENTER, label, theme::medium(10.5), palette.dim);
 
-    if hovered {
-        let hint_x = rect.right() - 14.0;
-        painter.text(
-            Pos2::new(hint_x, rect.bottom() - 19.5),
-            Align2::RIGHT_CENTER,
-            "Connect",
-            theme::medium(11.0),
-            palette.accent,
-        );
-        let hint_width = painter
-            .layout_no_wrap("Connect".to_owned(), theme::medium(11.0), palette.accent)
-            .size()
-            .x;
-        let enter = Rect::from_center_size(
-            Pos2::new(hint_x - hint_width - 13.0, rect.bottom() - 19.5),
-            Vec2::splat(12.0),
-        );
-        paint_icon(painter, enter, Icon::Enter, palette.accent);
+    let star_rect = Rect::from_center_size(
+        Pos2::new(rect.left() + 31.0, rect.bottom() - 20.0),
+        Vec2::splat(26.0),
+    );
+    let favorite = ui
+        .interact(star_rect, Id::unique(("host-card-star", host.name.as_str())), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let menu_rect = Rect::from_center_size(
+        Pos2::new(rect.right() - 31.0, rect.bottom() - 20.0),
+        Vec2::splat(26.0),
+    );
+    let menu = ui
+        .interact(menu_rect, Id::unique(("host-card-menu", host.name.as_str())), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+
+    let painter = ui.painter();
+    let small_radius = CornerRadius::same(Metrics::RADIUS_SM);
+    if favorite.hovered() {
+        painter.rect_filled(star_rect, small_radius, palette.raised);
     }
-    response
+    if menu.hovered() {
+        painter.rect_filled(menu_rect, small_radius, palette.raised);
+    }
+    let star_color = if host.favorite { palette.warning } else { palette.faint };
+    paint_icon(
+        painter,
+        Rect::from_center_size(star_rect.center(), Vec2::splat(13.0)),
+        if host.favorite { Icon::StarFilled } else { Icon::Star },
+        star_color,
+    );
+    paint_icon(
+        painter,
+        Rect::from_center_size(menu_rect.center(), Vec2::splat(14.0)),
+        Icon::Dots,
+        if menu.hovered() { palette.fg } else { palette.dim },
+    );
+
+    let hint_left = star_rect.right() + 5.0;
+    let hint_right = (menu_rect.left() - 4.0).max(hint_left + 10.0);
+    let hint_clip = Rect::from_min_max(
+        Pos2::new(hint_left, rect.bottom() - 34.0),
+        Pos2::new(hint_right, rect.bottom() - 6.0),
+    );
+    let (hint, hint_color) = if hovered {
+        ("Open terminal", palette.accent)
+    } else {
+        ("Double-click to open", palette.faint)
+    };
+    painter.with_clip_rect(hint_clip).text(
+        Pos2::new(hint_left, rect.bottom() - 20.0),
+        Align2::LEFT_CENTER,
+        hint,
+        theme::medium(11.0),
+        hint_color,
+    );
+
+    CardResult { response, favorite, menu }
 }
