@@ -2,11 +2,30 @@
 //!
 //! The terminal palette lives in [`zackssh::config::Theme`] as ratatui colors.
 //! This module converts those colors to [`egui::Color32`], derives a small set
-//! of surface colors (cards, borders, hover) from the theme background, and
-//! installs the result as the egui [`egui::Visuals`].
+//! of surface colors (cards, inputs, borders, hover) from the theme background,
+//! registers the bundled Inter font and installs the result as the egui
+//! [`egui::Visuals`].
+//!
+//! Everything the desktop UI paints uses the tokens in [`Palette`] plus the
+//! radii and spacing in [`Metrics`], so the app switches themes consistently.
 
-use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke,
+    TextStyle, Visuals, vec2,
+};
 use zackssh::config::Theme;
+
+/// Bundled Inter (SIL Open Font License, see `assets/fonts/OFL.txt`).
+const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+
+/// Font family name for the semibold cut (headings and prominent labels).
+const SEMIBOLD: &str = "Inter SemiBold";
+/// Font family name for the medium cut (buttons, host names, pills).
+const MEDIUM: &str = "Inter Medium";
 
 /// The 16 ANSI base colors, used for [`ratatui::style::Color::Indexed`] values
 /// below 16 when a theme does not provide them.
@@ -28,6 +47,68 @@ const ANSI_BASE: [(u8, u8, u8); 16] = [
     (0xa6, 0xe9, 0xff),
     (0xff, 0xff, 0xff),
 ];
+
+/// Shared corner radii (egui corners are integer pixels).
+pub struct Metrics;
+
+impl Metrics {
+    pub const RADIUS_SM: u8 = 6;
+    pub const RADIUS: u8 = 8;
+    pub const RADIUS_LG: u8 = 12;
+    pub const CONTROL_HEIGHT: f32 = 34.0;
+}
+
+// -- Fonts -------------------------------------------------------------------
+
+/// Regular proportional face.
+pub fn regular(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Proportional)
+}
+
+/// Medium weight, for buttons, host names and small labels.
+pub fn medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(MEDIUM.into()))
+}
+
+/// Semibold weight, for headings and titles.
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+}
+
+/// Monospace face, used for endpoints and the terminal.
+pub fn mono(size: f32) -> FontId {
+    FontId::monospace(size)
+}
+
+/// Register the bundled Inter cuts as the default proportional family plus two
+/// named weight families. Call once at startup before [`install`].
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert("inter".to_owned(), Arc::new(FontData::from_static(INTER_REGULAR)));
+    fonts
+        .font_data
+        .insert("inter-medium".to_owned(), Arc::new(FontData::from_static(INTER_MEDIUM)));
+    fonts
+        .font_data
+        .insert("inter-semibold".to_owned(), Arc::new(FontData::from_static(INTER_SEMIBOLD)));
+
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "inter".to_owned());
+    let fallbacks: Vec<String> =
+        proportional.iter().filter(|name| name.as_str() != "inter").cloned().collect();
+
+    let mut medium = vec!["inter-medium".to_owned()];
+    medium.extend(fallbacks.iter().cloned());
+    fonts.families.insert(FontFamily::Name(MEDIUM.into()), medium);
+
+    let mut semibold = vec!["inter-semibold".to_owned()];
+    semibold.extend(fallbacks);
+    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), semibold);
+
+    ctx.set_fonts(fonts);
+}
+
+// -- Color conversion --------------------------------------------------------
 
 /// Convert a ratatui color into an egui color.
 pub fn color(value: ratatui::style::Color) -> Color32 {
@@ -97,26 +178,64 @@ fn luminance(c: Color32) -> f32 {
     (0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b())) / 255.0
 }
 
+/// A readable foreground color (near black or white) for text on `background`.
+pub fn on_color(background: Color32) -> Color32 {
+    if luminance(background) > 0.52 {
+        Color32::from_rgb(0x12, 0x15, 0x20)
+    } else {
+        Color32::from_rgb(0xff, 0xff, 0xff)
+    }
+}
+
+/// Whether a background is dark enough to need light content.
+pub fn is_dark(background: Color32) -> bool {
+    luminance(background) < 0.5
+}
+
+// -- Palette -----------------------------------------------------------------
+
 /// A resolved set of colors for the whole app chrome.
 #[derive(Clone, Copy)]
 pub struct Palette {
-    /// The window / panel background.
+    /// Whether the theme is a dark theme.
+    pub dark: bool,
+    /// The main content background.
     pub bg: Color32,
-    /// Slightly raised background for cards and sidebars.
+    /// The sidebar / status bar background.
+    pub sidebar: Color32,
+    /// Raised cards and panels.
     pub surface: Color32,
-    /// Even more raised background, for hovered rows.
+    /// Hovered rows, secondary button hover.
     pub raised: Color32,
-    pub fg: Color32,
-    pub dim: Color32,
-    pub accent: Color32,
+    /// Text field and segmented control background.
+    pub input: Color32,
+    /// Hairline borders.
     pub border: Color32,
+    /// Borders on emphasized, hovered or selected elements.
+    pub border_strong: Color32,
+    /// Primary text.
+    pub fg: Color32,
+    /// Secondary text, readable but quiet.
+    pub dim: Color32,
+    /// Tertiary text and icons (hints, placeholders).
+    pub faint: Color32,
+    /// The single accent color.
+    pub accent: Color32,
+    /// Accent under the pointer.
+    pub accent_hover: Color32,
+    /// Accent while pressed.
+    pub accent_press: Color32,
+    /// Text and icons drawn on top of the accent fill.
+    pub on_accent: Color32,
+    /// Tinted background for selected rows, chips and active tabs.
+    pub accent_soft: Color32,
     pub selection_bg: Color32,
     pub selection_fg: Color32,
     pub error: Color32,
     pub success: Color32,
     pub warning: Color32,
-    /// Whether the theme is a dark theme.
-    pub dark: bool,
+    /// Tinted background for error callouts.
+    pub error_soft: Color32,
     /// The terminal canvas colors.
     pub term_bg: Color32,
     pub term_fg: Color32,
@@ -127,24 +246,46 @@ impl Palette {
     /// Derive a palette from a theme.
     pub fn from_theme(theme: &Theme) -> Self {
         let bg = color(theme.ui.bg);
-        let dark = luminance(bg) < 0.5;
-        let towards = if dark { Color32::WHITE } else { Color32::BLACK };
-        let surface = mix(bg, towards, 0.04);
-        let raised = mix(bg, towards, 0.09);
+        let dark = is_dark(bg);
+        let towards_light = if dark { Color32::WHITE } else { Color32::BLACK };
+        let towards_dark = if dark { Color32::BLACK } else { Color32::WHITE };
+
+        let surface = mix(bg, towards_light, 0.05);
+        let raised = mix(bg, towards_light, 0.11);
+        let sidebar = mix(bg, towards_dark, if dark { 0.30 } else { 0.04 });
+        let input = mix(bg, towards_dark, if dark { 0.22 } else { 0.02 });
+
+        let fg = color(theme.ui.fg);
+        let raw_dim = color(theme.ui.dim);
+        let dim = mix(raw_dim, fg, 0.34);
+        let accent = color(theme.ui.accent);
+        let error = color(theme.ui.error);
+        let warning = color(theme.ui.warning);
+        let border = color(theme.ui.border);
+
         Self {
+            dark,
             bg,
+            sidebar,
             surface,
             raised,
-            fg: color(theme.ui.fg),
-            dim: color(theme.ui.dim),
-            accent: color(theme.ui.accent),
-            border: color(theme.ui.border),
+            input,
+            border,
+            border_strong: mix(border, fg, 0.24),
+            fg,
+            dim,
+            faint: raw_dim,
+            accent,
+            accent_hover: mix(accent, Color32::WHITE, 0.16),
+            accent_press: mix(accent, Color32::BLACK, 0.14),
+            on_accent: on_color(accent),
+            accent_soft: mix(surface, accent, if dark { 0.24 } else { 0.14 }),
             selection_bg: color(theme.ui.selection_bg),
             selection_fg: color(theme.ui.selection_fg),
-            error: color(theme.ui.error),
+            error,
             success: color(theme.ui.success),
-            warning: color(theme.ui.warning),
-            dark,
+            warning,
+            error_soft: mix(surface, error, 0.20),
             term_bg: color(theme.bg),
             term_fg: color(theme.fg),
             cursor: color(theme.cursor),
@@ -153,6 +294,9 @@ impl Palette {
 }
 
 /// Install `palette` as the global egui visuals and return it.
+///
+/// Also (re)applies the typographic scale and spacing tokens so every theme
+/// switch lands on the same layout metrics.
 pub fn install(ctx: &egui::Context, theme: &Theme) -> Palette {
     let palette = Palette::from_theme(theme);
 
@@ -160,17 +304,23 @@ pub fn install(ctx: &egui::Context, theme: &Theme) -> Palette {
     visuals.dark_mode = palette.dark;
     visuals.panel_fill = palette.bg;
     visuals.window_fill = palette.surface;
-    visuals.extreme_bg_color = palette.term_bg;
+    visuals.extreme_bg_color = palette.input;
     visuals.faint_bg_color = palette.surface;
     visuals.override_text_color = Some(palette.fg);
     visuals.hyperlink_color = palette.accent;
+    visuals.warn_fg_color = palette.warning;
+    visuals.error_fg_color = palette.error;
     visuals.selection.bg_fill = palette.selection_bg;
     visuals.selection.stroke = Stroke::new(1.0, palette.selection_fg);
-    visuals.window_corner_radius = CornerRadius::same(10);
-    visuals.menu_corner_radius = CornerRadius::same(10);
+    visuals.window_corner_radius = CornerRadius::same(Metrics::RADIUS_LG);
+    visuals.menu_corner_radius = CornerRadius::same(Metrics::RADIUS);
     visuals.window_stroke = Stroke::new(1.0, palette.border);
+    visuals.window_shadow =
+        Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(90) };
+    visuals.popup_shadow =
+        Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(80) };
 
-    let radius = CornerRadius::same(8);
+    let radius = CornerRadius::same(Metrics::RADIUS);
     let widgets = &mut visuals.widgets;
     widgets.noninteractive.bg_fill = palette.surface;
     widgets.noninteractive.weak_bg_fill = palette.surface;
@@ -186,7 +336,7 @@ pub fn install(ctx: &egui::Context, theme: &Theme) -> Palette {
 
     widgets.hovered.bg_fill = palette.raised;
     widgets.hovered.weak_bg_fill = palette.raised;
-    widgets.hovered.bg_stroke = Stroke::new(1.0, palette.accent);
+    widgets.hovered.bg_stroke = Stroke::new(1.0, palette.border_strong);
     widgets.hovered.fg_stroke = Stroke::new(1.0, palette.fg);
     widgets.hovered.corner_radius = radius;
 
@@ -204,10 +354,21 @@ pub fn install(ctx: &egui::Context, theme: &Theme) -> Palette {
 
     ctx.set_visuals(visuals);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        style.spacing.interact_size = egui::vec2(26.0, 24.0);
-        style.spacing.scroll.bar_width = 10.0;
+        style.text_styles = [
+            (TextStyle::Heading, semibold(22.0)),
+            (TextStyle::Body, regular(14.0)),
+            (TextStyle::Button, medium(13.0)),
+            (TextStyle::Small, regular(11.5)),
+            (TextStyle::Monospace, mono(13.0)),
+        ]
+        .into_iter()
+        .collect();
+        style.spacing.item_spacing = vec2(8.0, 8.0);
+        style.spacing.button_padding = vec2(12.0, 6.0);
+        style.spacing.interact_size = vec2(32.0, 30.0);
+        style.spacing.combo_width = 170.0;
+        style.spacing.scroll.bar_width = 8.0;
+        style.spacing.scroll.floating = true;
     });
 
     palette

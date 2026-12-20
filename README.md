@@ -63,9 +63,12 @@ Enter connect · n new · e edit · d delete · f favorite · / search · Alt+T 
 
 - **A native desktop app.** `zack-app` is a real GPU-rendered window, not a terminal
   wrapper: a searchable host sidebar, a host-card dashboard with per-host details, session
-  tabs, toasts and modals. It reuses the same SSH engine, terminal emulator and config as
-  the CLI, so a host added in either front-end appears in the other. The UI is fast, with a
-  few quick animations, and every surface is derived from the active theme.
+  tabs, toasts and modals, all drawn in a clean minimal chrome derived from the active
+  theme. Icons are painted as vector shapes and typography uses the bundled Inter font, so
+  nothing depends on symbol coverage in system fonts. It reuses the same SSH engine,
+  terminal emulator and config as the CLI, so a host added in either front-end appears in
+  the other. Release builds use the Windows GUI subsystem, so the app never flashes a
+  console window and never starts the CLI.
 - **A real host dashboard (CLI).** On terminals ≥ 88 columns the start screen is a
   modern shell: a searchable host sidebar, host cards with the selected host's
   details beside them, a tab bar and a status bar. Narrower terminals get the compact
@@ -107,10 +110,43 @@ cargo build --release
 cargo install --path .
 ```
 
-A prebuilt Windows x86-64 release is checked in: [`dist/zack-app.exe`](dist/zack-app.exe)
-for the desktop app and [`dist/zack.exe`](dist/zack.exe) for the CLI. Copy them anywhere on
-your `PATH` and run `zack-app` or `zack`. **Installing the app always ships the CLI next to
-it**, so a single download gives you both.
+### Windows installer
+
+For a normal desktop install, run [`dist/ZackSSH-Setup.exe`](dist/ZackSSH-Setup.exe) - the
+same artifact is attached to GitHub releases. It sets ZackSSH up like any other Windows
+application:
+
+- **Per-user, no admin prompt.** Installs to `%LOCALAPPDATA%\Programs\ZackSSH`.
+- **Start Menu** entry **ZackSSH** (optional desktop shortcut on the tasks page), an
+  **Apps & Features** uninstall entry, and an uninstaller in the install folder.
+- Ships **both** `zack-app.exe` (GUI) and `zack.exe` (CLI) in the install folder and adds
+  that folder to the user `PATH`, so a new terminal can run `zack` right away. Uninstalling
+  removes the `PATH` entry again.
+- Launches only the GUI when the wizard finishes (the `zack` CLI is never opened), and the
+  GUI is a Windows-subsystem binary, so no console window appears.
+- English and German wizard languages; custom icon and wizard artwork.
+- Unattended: `ZackSSH-Setup.exe /VERYSILENT /NORESTART` (add `/MERGETASKS=desktopicon` for
+  a desktop shortcut).
+
+The installer is compiled with **Inno Setup 6** from [`installer/zackssh.iss`](installer/zackssh.iss).
+To rebuild it (binaries, icon artwork and setup exe) on Windows:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
+
+That script runs `cargo build --workspace --release`, copies both binaries into `dist\`,
+regenerates the artwork with `installer\make-icon.ps1` and invokes `ISCC.exe` (set
+`$env:ISCC` if Inno Setup is not in a standard location). The committed `dist\` files:
+
+| File | What it is |
+|---|---|
+| [`dist/ZackSSH-Setup.exe`](dist/ZackSSH-Setup.exe) | Windows installer (GUI + CLI, shortcuts, uninstaller) |
+| [`dist/zack-app.exe`](dist/zack-app.exe) | Desktop app, portable single exe |
+| [`dist/zack.exe`](dist/zack.exe) | ZackSSH-CLI, portable single exe |
+
+The portable executables can still be copied anywhere on your `PATH` and run as
+`zack-app` or `zack`.
 
 Development checks (the workspace covers both crates):
 
@@ -172,22 +208,26 @@ zack-app --config-dir <DIR>    # use a specific configuration directory
 
 The window has three parts:
 
-- a **host sidebar** on the left, with live search, favourites first and a **New host**
-  button;
-- the **main area** — a host-card dashboard with the selected host's details when no
-  session is open, or one tab per session showing the live terminal;
-- a **status bar** at the bottom with the active session's state plus font-size and theme
-  controls.
+- a **host sidebar** on the left with the ZackSSH mark, a search field, a full-width
+  **New host** button, and rows grouped into favorites and other hosts; each row shows a
+  coloured initials tile, the endpoint and a star for favorites;
+- the **main area** — a host-card dashboard when no session is open (with a details bar
+  for the selected host), or a tab strip plus the live terminal when sessions are open;
+- a slim **status bar** at the bottom with the active session's state, the theme switcher
+  and terminal text-size controls.
 
-**Using it:** click a card (or press **Connect** in the details panel) to open a session;
+**Using it:** click a card (or press **Connect** in the details bar) to open a session;
 double-click a host in the sidebar to connect straight away. **Edit**, **Delete** and the
-favourite star live in the details panel. Authentication prompts (passphrase or password)
-appear as a modal with a masked field. When a session ends, **Reconnect** re-opens it with
-the same host and size, or **Close tab** dismisses it. The theme button in the status bar
-cycles built-in and custom themes and saves the choice globally.
+favorite star live in the details bar. The host editor is a clean modal with a segmented
+authentication picker (SSH agent / Key file / Password), a favorite checkbox and a theme
+override. Authentication prompts (passphrase or password) appear as a modal with a masked
+field and **Enter** submits. When a session ends, **Reconnect** re-opens it with the same
+host and size, or **Close tab** dismisses it. The theme button in the status bar cycles
+built-in and custom themes and saves the choice globally.
 
 The app never blocks on network I/O: every session runs on a Tokio runtime and streams
-events back to the UI thread, so the window stays responsive while connecting.
+events back to the UI thread, so the window stays responsive while connecting. It uses the
+Windows GUI subsystem in release builds, so no console window opens alongside it.
 
 ---
 
@@ -505,9 +545,12 @@ protects:
   empty host list, live search filtering, inline host-editor validation, help-overlay
   contents, transient status messages and resize handling.
 - **Desktop app** — unit tests for the GUI cover key encoding for the embedded terminal
-  (`Ctrl` letters, arrows, function keys, `Alt` prefixing) and the palette derivation
-  from a theme. The app is otherwise exercised by compilation and by code review; it has
-  no headless rendering tests in v0.1.
+  (`Ctrl` letters, arrows, function keys, `Alt` prefixing). The app is otherwise exercised
+  by compilation, `clippy` and by code review; it has no headless rendering tests in v0.1,
+  and colour/font/icon rendering is verified by hand in a real window.
+- **Windows installer** — `installer/zackssh.iss` is compiled with Inno Setup 6 into
+  `dist/ZackSSH-Setup.exe` and the generated icon and wizard bitmaps were inspected; the
+  wizard itself (shortcuts, `PATH` update, uninstall) is not run automatically in CI.
 - **Security** — auth prompts mask input and never render the secret
   (`auth_prompts_mask_input_and_report_secrets`); a rejected password is never echoed
   into a prompt or failure message (`failed_password_auth_never_echoes_the_secret`);
@@ -572,6 +615,27 @@ Design choices made while building v0.1, and why:
   event channel; the UI thread only drains events and never touches the network.
   `ratatui` is pulled into the app solely to name `ratatui::style::Color` when converting a
   theme to egui colors, so theme files stay single-sourced.
+- **Custom-painted chrome and bundled Inter typography.** Every button, icon, pill, card
+  and segmented picker in `zack-app` is painted directly with `egui::Painter` shapes from
+  the tokens in `theme::Palette` and `theme::Metrics`; the UI uses no Unicode or emoji
+  glyphs and no symbol fonts, so it looks identical on every Windows install. The three
+  Inter cuts (Regular, Medium, SemiBold; SIL OFL, license in
+  `zack-app/assets/fonts/OFL.txt`) are embedded with `include_bytes!` and registered under
+  named families. Surfaces (background, sidebar, cards, inputs, hover, active tints) are
+  still derived from the active theme, so built-in and custom themes switch the whole UI
+  consistently.
+- **Windows GUI subsystem.** Release builds of `zack-app` set
+  `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`, so opening the app
+  shows only the GUI window: no console flashes and the `zack` CLI is never started
+  alongside it. The window icon is rasterized at startup, so no image decoder is pulled in.
+- **Inno Setup installer.** `dist/ZackSSH-Setup.exe` is compiled from
+  `installer/zackssh.iss` by `installer/build-installer.ps1`. It installs per-user
+  (`PrivilegesRequired=lowest`, no UAC prompt) into `%LOCALAPPDATA%\Programs\ZackSSH`,
+  creates Start Menu and optional desktop shortcuts using `zackssh.ico`, registers an
+  Apps & Features uninstaller, ships both `zack-app.exe` and `zack.exe`, and adds/removes
+  the install folder on the user `PATH` via `HKCU\Environment`. The wizard icon and
+  bitmaps are generated reproducibly by `installer/make-icon.ps1`. Only the GUI is offered
+  to launch at the end of setup.
 - **Responsive wide shell.** The UI has two layouts rather than one, switched at
   `WIDE_MIN_WIDTH = 88` columns. Wide terminals get a 30-column host sidebar, a one-column
   divider, a one-row tab bar, the dashboard or terminal in the middle and a one-row status

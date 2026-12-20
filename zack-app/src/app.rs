@@ -1,18 +1,24 @@
 //! The ZackSSH desktop application: state, layout and event handling.
+//!
+//! The layout is deliberately quiet: one sidebar for navigation, one main
+//! surface that switches between the host dashboard and live terminals, a slim
+//! status bar, and modal dialogs for editing. All chrome is painted with the
+//! tokens from [`crate::theme`], and every icon comes from
+//! [`crate::widgets::paint_icon`], so no Unicode symbol or emoji is required.
 
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Pos2, Rect,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout, Margin,
+    Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 use zackssh::config::{AuthConfig, ConfigPaths, Host, HostStore, Settings, Theme, ThemeStore};
 use zackssh::ssh::{AuthPromptKind, SessionConfig};
 
 use crate::session::{AppSession, Bridge, SessionState};
 use crate::terminal;
-use crate::theme::{self, Palette};
-use crate::widgets;
+use crate::theme::{self, Metrics, Palette};
+use crate::widgets::{self, ButtonStyle, Icon};
 
 /// PTY size requested before the first frame measures the real viewport.
 const DEFAULT_COLS: u16 = 100;
@@ -20,6 +26,9 @@ const DEFAULT_ROWS: u16 = 30;
 
 /// How long a toast stays on screen, in seconds.
 const TOAST_TTL: f64 = 4.5;
+
+/// Default sidebar width in points.
+const SIDEBAR_WIDTH: f32 = 276.0;
 
 /// A deferred UI action, applied after the frame has been drawn so that the UI
 /// closures never mutate application state while it is borrowed.
@@ -156,6 +165,7 @@ impl ZackApp {
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let themes = ThemeStore::load(&paths.themes_dir());
         let theme = themes.resolve(Some(&settings.theme)).clone();
+        theme::install_fonts(&cc.egui_ctx);
         let palette = theme::install(&cc.egui_ctx, &theme);
         let bridge = Bridge::new(&cc.egui_ctx)?;
 
@@ -385,42 +395,51 @@ impl ZackApp {
         let palette = self.palette;
         egui::Panel::left("zack-sidebar")
             .resizable(true)
-            .default_size(252.0)
-            .min_size(210.0)
-            .max_size(380.0)
-            .frame(Frame::NONE.fill(palette.surface).inner_margin(Margin::same(12)))
+            .default_size(SIDEBAR_WIDTH)
+            .min_size(236.0)
+            .max_size(400.0)
+            .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(12, 14)))
             .show(ui, |ui| self.sidebar(ui));
 
         egui::Panel::bottom("zack-status")
-            .frame(Frame::NONE.fill(palette.surface).inner_margin(Margin::symmetric(12, 6)))
+            .exact_size(36.0)
+            .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(14, 5)))
             .show(ui, |ui| self.status_bar(ui));
 
         egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(palette.bg))
+            .frame(Frame::NONE.fill(palette.bg).inner_margin(Margin::symmetric(22, 18)))
             .show(ui, |ui| self.main_area(ui));
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let palette = self.palette;
+        let mut action = None;
+
         ui.horizontal(|ui| {
-            ui.label(RichText::new("â—†").color(palette.accent).size(16.0));
-            ui.label(RichText::new("ZackSSH").strong().size(17.0));
+            ui.spacing_mut().item_spacing.x = 9.0;
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+            widgets::paint_logo(ui.painter(), rect, &palette);
+            ui.label(RichText::new("ZackSSH").font(theme::semibold(16.0)).color(palette.fg));
         });
-        ui.add_space(8.0);
-        ui.add(
-            TextEdit::singleline(&mut self.search)
-                .hint_text("Search hostsâ€¦")
-                .desired_width(f32::INFINITY),
-        );
+        ui.add_space(14.0);
+
+        widgets::search_field(ui, &mut self.search, "Search hosts", &palette);
         ui.add_space(8.0);
 
-        let mut action = None;
-        if ui.add_sized([ui.available_width(), 30.0], egui::Button::new("+  New host")).clicked() {
+        if widgets::button_sized(
+            ui,
+            "New host",
+            Some(Icon::Plus),
+            ButtonStyle::Primary,
+            &palette,
+            Some(ui.available_width()),
+            Metrics::CONTROL_HEIGHT,
+        )
+        .clicked()
+        {
             action = Some(Action::NewHost);
         }
-        ui.add_space(10.0);
-        ui.label(RichText::new("HOSTS").size(11.0).color(palette.dim));
-        ui.add_space(4.0);
+        ui.add_space(16.0);
 
         let entries: Vec<Host> = self
             .hosts
@@ -428,23 +447,51 @@ impl ZackApp {
             .into_iter()
             .filter_map(|index| self.hosts.hosts().get(index).cloned())
             .collect();
+        let searching = !self.search.trim().is_empty();
 
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if entries.is_empty() {
-                ui.add_space(8.0);
-                ui.label(RichText::new("No matches").size(12.0).color(palette.dim));
-            }
-            for host in &entries {
-                let selected = self.selected.as_deref() == Some(host.name.as_str());
-                let response = widgets::host_row(ui, host, &palette, selected);
-                if response.clicked() {
-                    action = Some(Action::Select(host.name.clone()));
+        if entries.is_empty() {
+            ui.add_space(6.0);
+            let text = if searching {
+                "No hosts match your search."
+            } else {
+                "No hosts yet. Add your first server above."
+            };
+            ui.label(RichText::new(text).font(theme::regular(12.0)).color(palette.dim));
+        } else {
+            let favorites: Vec<&Host> = entries.iter().filter(|host| host.favorite).collect();
+            let others: Vec<&Host> = entries.iter().filter(|host| !host.favorite).collect();
+            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if !favorites.is_empty() {
+                    widgets::section_label(ui, "FAVORITES", &palette);
+                    ui.add_space(2.0);
+                    for host in &favorites {
+                        let selected = self.selected.as_deref() == Some(host.name.as_str());
+                        let response = widgets::host_row(ui, host, &palette, selected);
+                        if response.double_clicked() {
+                            action = Some(Action::Connect(host.name.clone()));
+                        } else if response.clicked() {
+                            action = Some(Action::Select(host.name.clone()));
+                        }
+                    }
+                    ui.add_space(12.0);
                 }
-                if response.double_clicked() {
-                    action = Some(Action::Connect(host.name.clone()));
+                if !others.is_empty() {
+                    let title = if favorites.is_empty() { "HOSTS" } else { "OTHER HOSTS" };
+                    widgets::section_label(ui, title, &palette);
+                    ui.add_space(2.0);
+                    for host in &others {
+                        let selected = self.selected.as_deref() == Some(host.name.as_str());
+                        let response = widgets::host_row(ui, host, &palette, selected);
+                        if response.double_clicked() {
+                            action = Some(Action::Connect(host.name.clone()));
+                        } else if response.clicked() {
+                            action = Some(Action::Select(host.name.clone()));
+                        }
+                    }
                 }
-            }
-        });
+            });
+        }
 
         self.action = action;
     }
@@ -455,27 +502,45 @@ impl ZackApp {
         let mut font = self.font_size;
         let mut cycle = false;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             let (dot, text) = match self.sessions.get(self.active) {
                 Some(session) => (
                     status_color(&session.state, &palette),
-                    format!("{} Â· {}", session.name, status_text(session)),
+                    format!("{} - {}", session.name, status_text(session)),
                 ),
-                None => (palette.dim, "Ready".to_owned()),
+                None => (
+                    if self.hosts.hosts().is_empty() { palette.faint } else { palette.success },
+                    "Ready".to_owned(),
+                ),
             };
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-            ui.painter().circle_filled(rect.center(), 4.0, dot);
-            ui.label(RichText::new(text).color(palette.dim).size(12.0));
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 16.0), Sense::hover());
+            ui.painter().circle_filled(rect.center(), 3.5, dot);
+            ui.label(RichText::new(text).font(theme::regular(12.0)).color(palette.dim));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("A+").clicked() {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if widgets::small_button(ui, &theme_name, Some(Icon::Sliders), &palette)
+                    .on_hover_text("Switch theme")
+                    .clicked()
+                {
+                    cycle = true;
+                }
+                ui.add_space(4.0);
+                if widgets::small_icon_button(ui, Icon::Plus, "Larger terminal text", &palette)
+                    .clicked()
+                {
                     font = (font + 1.0).min(28.0);
                 }
-                if ui.small_button("Aâˆ’").clicked() {
+                ui.label(
+                    RichText::new(format!("{font:.0}"))
+                        .font(theme::regular(11.0))
+                        .color(palette.faint),
+                );
+                if widgets::small_icon_button(ui, Icon::Minus, "Smaller terminal text", &palette)
+                    .clicked()
+                {
                     font = (font - 1.0).max(9.0);
-                }
-                if ui.small_button(format!("theme: {theme_name}")).clicked() {
-                    cycle = true;
                 }
             });
         });
@@ -491,7 +556,7 @@ impl ZackApp {
             self.dashboard(ui);
         } else {
             self.session_tabs(ui);
-            ui.add_space(4.0);
+            ui.add_space(10.0);
             self.session_view(ui);
         }
     }
@@ -500,37 +565,43 @@ impl ZackApp {
         let palette = self.palette;
         let entries: Vec<Host> = self.hosts.hosts().to_vec();
         let favorites = entries.iter().filter(|host| host.favorite).count();
-
-        ui.add_space(12.0);
         let mut action = None;
+
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new("Hosts").size(22.0).strong());
-                ui.label(
-                    RichText::new(format!("{} saved Â· {favorites} favorites", entries.len()))
-                        .size(12.0)
-                        .color(palette.dim),
-                );
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new("Hosts").font(theme::semibold(24.0)).color(palette.fg));
+                let subtitle = if entries.is_empty() {
+                    "Add a server to connect with one click.".to_owned()
+                } else {
+                    let noun = if entries.len() == 1 { "host" } else { "hosts" };
+                    if favorites > 0 {
+                        let fav = if favorites == 1 { "favorite" } else { "favorites" };
+                        format!("{} {noun} - {favorites} {fav}", entries.len())
+                    } else {
+                        format!("{} {noun}", entries.len())
+                    }
+                };
+                ui.label(RichText::new(subtitle).font(theme::regular(12.5)).color(palette.dim));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("+  New host").clicked() {
+                if widgets::button_with_icon(
+                    ui,
+                    "New host",
+                    Icon::Plus,
+                    ButtonStyle::Primary,
+                    &palette,
+                )
+                .clicked()
+                {
                     action = Some(Action::NewHost);
                 }
             });
         });
-        ui.add_space(14.0);
+        ui.add_space(18.0);
 
         if entries.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.25);
-                ui.label(RichText::new("No hosts yet").size(20.0).strong());
-                ui.add_space(4.0);
-                ui.label(RichText::new("Add your first server to get started.").color(palette.dim));
-                ui.add_space(14.0);
-                if ui.button("+  New host").clicked() {
-                    action = Some(Action::NewHost);
-                }
-            });
+            self.empty_state(ui, &palette);
             self.action = action;
             return;
         }
@@ -541,21 +612,21 @@ impl ZackApp {
             if let Some(host_action) = self.host_details(ui, host) {
                 action = Some(host_action);
             }
-            ui.add_space(14.0);
+            ui.add_space(16.0);
         }
 
-        ui.label(RichText::new("ALL HOSTS").size(11.0).color(palette.dim));
-        ui.add_space(6.0);
+        widgets::section_label(ui, "ALL HOSTS", &palette);
+        ui.add_space(8.0);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
             ui.horizontal_wrapped(|ui| {
                 for host in &entries {
                     let selected = self.selected.as_deref() == Some(host.name.as_str());
                     let response = widgets::host_card(ui, host, &palette, selected);
-                    if response.clicked() {
-                        action = Some(Action::Select(host.name.clone()));
-                    }
                     if response.double_clicked() {
                         action = Some(Action::Connect(host.name.clone()));
+                    } else if response.clicked() {
+                        action = Some(Action::Select(host.name.clone()));
                     }
                 }
             });
@@ -564,40 +635,120 @@ impl ZackApp {
         self.action = action;
     }
 
+    fn empty_state(&mut self, ui: &mut Ui, palette: &Palette) {
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.16).clamp(24.0, 120.0));
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+            let tile = Rect::from_center_size(rect.center(), Vec2::splat(56.0));
+            ui.painter().rect_filled(tile, CornerRadius::same(16), palette.surface);
+            ui.painter().rect_stroke(
+                tile,
+                CornerRadius::same(16),
+                Stroke::new(1.0, palette.border),
+                StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(rect.center(), Vec2::splat(26.0)),
+                Icon::Terminal,
+                palette.accent,
+            );
+            ui.add_space(14.0);
+            ui.label(RichText::new("No hosts yet").font(theme::semibold(19.0)).color(palette.fg));
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Add a server to connect with one click.")
+                    .font(theme::regular(12.5))
+                    .color(palette.dim),
+            );
+            ui.add_space(16.0);
+            if widgets::button_with_icon(
+                ui,
+                "Add your first host",
+                Icon::Plus,
+                ButtonStyle::Primary,
+                palette,
+            )
+            .clicked()
+            {
+                self.action = Some(Action::NewHost);
+            }
+        });
+    }
+
     fn host_details(&self, ui: &mut Ui, host: &Host) -> Option<Action> {
         let palette = self.palette;
         let mut action = None;
         Frame::NONE
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(12))
+            .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
             .inner_margin(Margin::same(16))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
                     widgets::paint_avatar(ui.painter(), rect, &host.name);
-                    ui.add_space(8.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(&host.name).size(18.0).strong());
-                        ui.label(RichText::new(host.endpoint()).size(12.0).color(palette.dim));
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(
-                            RichText::new(format!("auth Â· {}", host.auth.label()))
-                                .size(12.0)
+                            RichText::new(&host.name).font(theme::semibold(17.0)).color(palette.fg),
+                        );
+                        ui.label(
+                            RichText::new(host.endpoint())
+                                .font(theme::mono(11.5))
                                 .color(palette.dim),
                         );
+                        let label = widgets::auth_label(host);
+                        let (pill, _) = ui.allocate_exact_size(
+                            Vec2::new(widgets::pill_width(ui.painter(), label), 18.0),
+                            Sense::hover(),
+                        );
+                        widgets::draw_pill(ui.painter(), pill, label, &palette);
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Connect").clicked() {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if widgets::button_with_icon(
+                            ui,
+                            "Connect",
+                            Icon::Enter,
+                            ButtonStyle::Primary,
+                            &palette,
+                        )
+                        .clicked()
+                        {
                             action = Some(Action::Connect(host.name.clone()));
                         }
-                        if ui.button("Edit").clicked() {
+                        if widgets::button_with_icon(
+                            ui,
+                            "Edit",
+                            Icon::Pencil,
+                            ButtonStyle::Secondary,
+                            &palette,
+                        )
+                        .clicked()
+                        {
                             action = Some(Action::Edit(host.name.clone()));
                         }
-                        if ui.button("Delete").clicked() {
+                        if widgets::icon_button_tip(
+                            ui,
+                            Icon::Trash,
+                            "Delete host",
+                            ButtonStyle::DangerGhost,
+                            &palette,
+                        )
+                        .clicked()
+                        {
                             action = Some(Action::Delete(host.name.clone()));
                         }
-                        let star = if host.favorite { "â˜…" } else { "â˜†" };
-                        if ui.button(star).clicked() {
+                        let (star, tip) = if host.favorite {
+                            (Icon::StarFilled, "Remove from favorites")
+                        } else {
+                            (Icon::Star, "Add to favorites")
+                        };
+                        if widgets::icon_button_tip(ui, star, tip, ButtonStyle::Ghost, &palette)
+                            .clicked()
+                        {
                             action = Some(Action::ToggleFavorite(host.name.clone()));
                         }
                     });
@@ -610,6 +761,7 @@ impl ZackApp {
         let palette = self.palette;
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             for index in 0..self.sessions.len() {
                 let session = &self.sessions[index];
                 let dot = status_color(&session.state, &palette);
@@ -622,7 +774,9 @@ impl ZackApp {
                     action = Some(Action::Activate(index));
                 }
             }
-            if ui.button("+").on_hover_text("New host").clicked() {
+            if widgets::icon_button_tip(ui, Icon::Plus, "New host", ButtonStyle::Ghost, &palette)
+                .clicked()
+            {
                 action = Some(Action::NewHost);
             }
         });
@@ -635,7 +789,6 @@ impl ZackApp {
         let now = self.started.elapsed().as_secs_f64();
         let palette = self.palette;
         let font_size = self.font_size;
-        let focus = std::mem::take(&mut self.focus_terminal);
         let mut reconnect = false;
         let mut close = false;
         let mut cancel = false;
@@ -647,9 +800,28 @@ impl ZackApp {
 
         match session.state.clone() {
             SessionState::Connected => {
+                let focus = std::mem::take(&mut self.focus_terminal);
+                let area = ui.available_rect_before_wrap();
+                let radius = CornerRadius::same(Metrics::RADIUS_LG);
+                ui.painter().rect_filled(area, radius, palette.term_bg);
+                let inner = area.shrink2(Vec2::new(12.0, 10.0));
                 let font = FontId::monospace(font_size);
-                let output =
-                    terminal::show(ui, &mut session.emulator, theme, &palette, font, focus);
+                let mut output =
+                    terminal::TerminalOutput { input: Vec::new(), resize: None, focused: false };
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        output =
+                            terminal::show(ui, &mut session.emulator, theme, &palette, font, focus);
+                    },
+                );
+                let border = if output.focused { palette.accent } else { palette.border };
+                ui.painter().rect_stroke(
+                    area,
+                    radius,
+                    Stroke::new(1.0, border),
+                    StrokeKind::Inside,
+                );
                 if let Some((cols, rows)) = output.resize {
                     session.size = (cols, rows);
                     session.handle.resize(cols, rows);
@@ -660,38 +832,72 @@ impl ZackApp {
             }
             SessionState::Connecting | SessionState::Awaiting(_) => {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.28);
-                    ui.spinner();
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(format!("Connecting to {}", session.name)).size(16.0));
-                    ui.label(RichText::new(&session.endpoint).size(12.0).color(palette.dim));
-                    ui.add_space(4.0);
+                    ui.add_space((ui.available_height() * 0.26).clamp(20.0, 160.0));
+                    ui.add(egui::Spinner::new().size(26.0).color(palette.accent));
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(format!("Connecting to {}", session.name))
+                            .font(theme::semibold(17.0))
+                            .color(palette.fg),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(&session.endpoint).font(theme::mono(12.0)).color(palette.dim),
+                    );
+                    ui.add_space(8.0);
                     let elapsed = (now - session.since).max(0.0);
                     ui.label(
-                        RichText::new(format!("{} · {elapsed:.0}s", session.stage.label()))
-                            .size(12.0)
+                        RichText::new(format!("{} - {elapsed:.0}s", session.stage.label()))
+                            .font(theme::medium(11.5))
                             .color(palette.accent),
                     );
-                    ui.add_space(16.0);
-                    if ui.button("Cancel").clicked() {
+                    ui.add_space(18.0);
+                    if widgets::button(ui, "Cancel", ButtonStyle::Secondary, &palette).clicked() {
                         cancel = true;
                     }
                 });
             }
             SessionState::Ended { reason, clean } => {
-                let title = if clean { "Session closed" } else { "Session failed" };
-                let color = if clean { palette.dim } else { palette.error };
+                let (title, tint, icon, icon_color) = if clean {
+                    ("Session closed", palette.surface, Icon::Terminal, palette.dim)
+                } else {
+                    ("Connection failed", palette.error_soft, Icon::Close, palette.error)
+                };
                 ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.28);
-                    ui.label(RichText::new(title).size(20.0).strong().color(color));
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(&reason).size(12.0).color(palette.dim));
+                    ui.add_space((ui.available_height() * 0.24).clamp(20.0, 150.0));
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+                    let tile = Rect::from_center_size(rect.center(), Vec2::splat(48.0));
+                    ui.painter().rect_filled(tile, CornerRadius::same(14), tint);
+                    widgets::paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(rect.center(), Vec2::splat(22.0)),
+                        icon,
+                        icon_color,
+                    );
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(title).font(theme::semibold(18.0)).color(if clean {
+                        palette.fg
+                    } else {
+                        palette.error
+                    }));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&reason).font(theme::regular(12.0)).color(palette.dim));
                     ui.add_space(16.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Reconnect").clicked() {
+                        if widgets::button_with_icon(
+                            ui,
+                            "Reconnect",
+                            Icon::Enter,
+                            ButtonStyle::Primary,
+                            &palette,
+                        )
+                        .clicked()
+                        {
                             reconnect = true;
                         }
-                        if ui.button("Close tab").clicked() {
+                        if widgets::button(ui, "Close tab", ButtonStyle::Secondary, &palette)
+                            .clicked()
+                        {
                             close = true;
                         }
                     });
@@ -726,11 +932,12 @@ impl ZackApp {
         let mut dismiss = None;
 
         egui::Area::new(Id::unique("zack-toasts"))
-            .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-18.0, -52.0))
+            .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-18.0, -48.0))
             .order(egui::Order::Foreground)
             .interactable(true)
             .show(&ctx, |ui| {
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     for (index, toast) in self.toasts.iter().enumerate() {
                         let age = (now - toast.born) as f32;
                         let fade =
@@ -740,25 +947,36 @@ impl ZackApp {
                             ToastKind::Success => palette.success,
                             ToastKind::Error => palette.error,
                         };
-                        let inner = Frame::NONE
+                        let out = Frame::NONE
                             .fill(palette.surface)
-                            .stroke(Stroke::new(1.0, accent.gamma_multiply(fade)))
-                            .corner_radius(CornerRadius::same(9))
-                            .inner_margin(Margin::symmetric(12, 8))
+                            .stroke(Stroke::new(1.0, palette.border_strong.gamma_multiply(fade)))
+                            .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                            .inner_margin(Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.set_max_width(340.0);
-                                ui.label(
-                                    RichText::new(&toast.text)
-                                        .size(13.0)
-                                        .color(palette.fg.gamma_multiply(fade)),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    let (dot, _) = ui
+                                        .allocate_exact_size(Vec2::new(8.0, 16.0), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        dot.center(),
+                                        3.5,
+                                        accent.gamma_multiply(fade),
+                                    );
+                                    ui.label(
+                                        RichText::new(&toast.text)
+                                            .font(theme::regular(12.5))
+                                            .color(palette.fg.gamma_multiply(fade)),
+                                    );
+                                });
                             });
                         if ui
                             .interact(
-                                inner.response.rect,
+                                out.response.rect,
                                 Id::unique(("toast", index)),
                                 Sense::click(),
                             )
+                            .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
                             dismiss = Some(index);
@@ -767,7 +985,9 @@ impl ZackApp {
                 });
             });
 
-        if let Some(index) = dismiss {
+        if let Some(index) = dismiss
+            && index < self.toasts.len()
+        {
             self.toasts.remove(index);
         }
     }
@@ -786,8 +1006,14 @@ impl ZackApp {
         Frame::NONE
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::same(18))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(20))
+            .shadow(egui::Shadow {
+                offset: [0, 12],
+                blur: 32,
+                spread: 0,
+                color: Color32::from_black_alpha(110),
+            })
     }
 
     fn editor_modal(&mut self) {
@@ -803,49 +1029,80 @@ impl ZackApp {
 
         let response = egui::Modal::new(Id::unique("zack-editor"))
             .frame(Self::modal_frame(&palette))
+            .backdrop_color(Color32::from_black_alpha(130))
             .show(&ctx, |ui| {
-                ui.set_width(430.0);
+                ui.set_width(460.0);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                 ui.label(
                     RichText::new(if editor.original.is_some() { "Edit host" } else { "New host" })
-                        .size(20.0)
-                        .strong(),
+                        .font(theme::semibold(19.0))
+                        .color(palette.fg),
                 );
-                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(if editor.original.is_some() {
+                        "Update the connection details for this server."
+                    } else {
+                        "Save a server to connect to it with one click."
+                    })
+                    .font(theme::regular(12.0))
+                    .color(palette.dim),
+                );
+                ui.add_space(6.0);
 
-                field(ui, &palette, "Name", &mut editor.name, "");
+                field(ui, &palette, "Name", &mut editor.name, "Production server");
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(300.0);
-                        field(ui, &palette, "Address", &mut editor.address, "example.com");
-                    });
-                    ui.vertical(|ui| {
-                        field(ui, &palette, "Port", &mut editor.port, "22");
-                    });
+                    let spacing = ui.spacing().item_spacing.x;
+                    let port_width = 80.0;
+                    let address_width = (ui.available_width() - port_width - spacing).max(120.0);
+                    field_sized(
+                        ui,
+                        &palette,
+                        "Address",
+                        &mut editor.address,
+                        "example.com",
+                        address_width,
+                    );
+                    field_sized(ui, &palette, "Port", &mut editor.port, "22", port_width);
                 });
                 field(ui, &palette, "User", &mut editor.user, "root");
 
-                ui.add_space(6.0);
-                ui.label(RichText::new("Authentication").size(12.0).color(palette.dim));
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut editor.auth, AuthKind::Agent, "Agent");
-                    ui.radio_value(&mut editor.auth, AuthKind::Key, "Key file");
-                    ui.radio_value(&mut editor.auth, AuthKind::Password, "Password");
-                });
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Authentication").font(theme::medium(11.5)).color(palette.dim),
+                );
+                widgets::segmented(
+                    ui,
+                    &mut editor.auth,
+                    &[
+                        (AuthKind::Agent, "SSH agent"),
+                        (AuthKind::Key, "Key file"),
+                        (AuthKind::Password, "Password"),
+                    ],
+                    &palette,
+                );
                 if editor.auth == AuthKind::Key {
+                    ui.add_space(4.0);
                     field(ui, &palette, "Key path", &mut editor.key_path, "~/.ssh/id_ed25519");
                 }
 
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut editor.favorite, "Favorite");
+                    ui.checkbox(
+                        &mut editor.favorite,
+                        RichText::new("Favorite").font(theme::regular(12.5)).color(palette.fg),
+                    );
                     ui.add_space(12.0);
-                    ui.label(RichText::new("Theme").size(12.0).color(palette.dim));
+                    ui.label(RichText::new("Theme").font(theme::medium(11.5)).color(palette.dim));
                     egui::ComboBox::from_id_salt("editor-theme")
                         .selected_text(
-                            editor.theme.clone().unwrap_or_else(|| "global theme".to_owned()),
+                            RichText::new(
+                                editor.theme.clone().unwrap_or_else(|| "Global theme".to_owned()),
+                            )
+                            .font(theme::regular(12.5))
+                            .color(palette.fg),
                         )
                         .show_ui(ui, |ui| {
-                            if ui.selectable_label(editor.theme.is_none(), "global theme").clicked()
+                            if ui.selectable_label(editor.theme.is_none(), "Global theme").clicked()
                             {
                                 editor.theme = None;
                             }
@@ -859,16 +1116,26 @@ impl ZackApp {
                 });
 
                 if let Some(error) = &editor.error {
-                    ui.add_space(8.0);
-                    ui.colored_label(palette.error, error);
+                    Frame::NONE
+                        .fill(palette.error_soft)
+                        .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                        .inner_margin(Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                RichText::new(error)
+                                    .font(theme::regular(12.0))
+                                    .color(palette.error),
+                            );
+                        });
                 }
 
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
+                ui.add_space(8.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, "Save host", ButtonStyle::Primary, &palette).clicked() {
                         save = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if widgets::button(ui, "Cancel", ButtonStyle::Ghost, &palette).clicked() {
                         cancel = true;
                     }
                 });
@@ -899,17 +1166,32 @@ impl ZackApp {
 
         let response = egui::Modal::new(Id::unique("zack-confirm"))
             .frame(Self::modal_frame(&palette))
+            .backdrop_color(Color32::from_black_alpha(130))
             .show(&ctx, |ui| {
-                ui.set_width(320.0);
-                ui.label(RichText::new("Delete host").size(20.0).strong());
-                ui.add_space(8.0);
-                ui.label(format!("Delete â€œ{name}â€? This cannot be undone."));
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Delete").clicked() {
+                ui.set_width(360.0);
+                ui.label(
+                    RichText::new("Delete host").font(theme::semibold(19.0)).color(palette.fg),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Delete \"{name}\"? This cannot be undone."))
+                        .font(theme::regular(13.0))
+                        .color(palette.dim),
+                );
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button_with_icon(
+                        ui,
+                        "Delete",
+                        Icon::Trash,
+                        ButtonStyle::Danger,
+                        &palette,
+                    )
+                    .clicked()
+                    {
                         confirm = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if widgets::button(ui, "Cancel", ButtonStyle::Ghost, &palette).clicked() {
                         cancel = true;
                     }
                 });
@@ -937,20 +1219,18 @@ impl ZackApp {
 
         let response = egui::Modal::new(Id::unique("zack-secret"))
             .frame(Self::modal_frame(&palette))
+            .backdrop_color(Color32::from_black_alpha(130))
             .show(&ctx, |ui| {
-                ui.set_width(360.0);
-                ui.label(RichText::new(kind.title()).size(20.0).strong());
-                ui.add_space(6.0);
+                ui.set_width(380.0);
+                ui.label(RichText::new(kind.title()).font(theme::semibold(19.0)).color(palette.fg));
+                ui.add_space(4.0);
                 ui.label(
-                    RichText::new(format!("{name} Â· {message}")).size(12.0).color(palette.dim),
+                    RichText::new(format!("{name} - {message}"))
+                        .font(theme::regular(12.0))
+                        .color(palette.dim),
                 );
                 ui.add_space(10.0);
-                let field = ui.add(
-                    TextEdit::singleline(&mut self.secret)
-                        .password(true)
-                        .hint_text("secret")
-                        .desired_width(f32::INFINITY),
-                );
+                let field = widgets::password_edit(ui, &mut self.secret, "Enter secret", &palette);
                 if self.secret_needs_focus {
                     field.request_focus();
                     self.secret_needs_focus = false;
@@ -959,11 +1239,19 @@ impl ZackApp {
                     submit = true;
                 }
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Connect").clicked() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button_with_icon(
+                        ui,
+                        "Connect",
+                        Icon::Enter,
+                        ButtonStyle::Primary,
+                        &palette,
+                    )
+                    .clicked()
+                    {
                         submit = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if widgets::button(ui, "Cancel", ButtonStyle::Ghost, &palette).clicked() {
                         cancel = true;
                     }
                 });
@@ -1002,11 +1290,27 @@ impl eframe::App for ZackApp {
     }
 }
 
-/// A labeled text field row.
+/// A labeled text field that fills the available width.
 fn field(ui: &mut Ui, palette: &Palette, label: &str, value: &mut String, hint: &str) {
-    ui.label(RichText::new(label).size(12.0).color(palette.dim));
-    ui.add(TextEdit::singleline(value).hint_text(hint).desired_width(f32::INFINITY));
+    ui.label(RichText::new(label).font(theme::medium(11.5)).color(palette.dim));
+    ui.add_space(1.0);
+    widgets::text_edit(ui, value, hint, palette);
     ui.add_space(4.0);
+}
+
+/// A labeled text field constrained to `width`.
+fn field_sized(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+) {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        field(ui, palette, label, value, hint);
+    });
 }
 
 struct TabAction {
@@ -1022,49 +1326,70 @@ fn session_tab(
     dot: Color32,
     selected: bool,
 ) -> TabAction {
-    let font = FontId::proportional(13.0);
+    let font = theme::medium(12.5);
     let text_width =
         ui.painter().layout_no_wrap(title.to_owned(), font.clone(), palette.fg).size().x;
-    let width = 24.0 + text_width + 28.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let width = 14.0 + 8.0 + 8.0 + text_width + 10.0 + 20.0 + 8.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let radius = CornerRadius::same(Metrics::RADIUS);
 
-    let background = if selected {
-        palette.raised
-    } else if response.hovered() {
+    let bg = if selected {
         palette.surface
+    } else if response.hovered() {
+        palette.raised
     } else {
         Color32::TRANSPARENT
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(8), background);
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, radius, bg);
+    }
     if selected {
         painter.rect_stroke(
             rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0, palette.accent),
-            egui::StrokeKind::Inside,
+            radius,
+            Stroke::new(1.0, palette.border_strong),
+            StrokeKind::Inside,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + 10.0, rect.bottom() - 1.5),
+                Pos2::new(rect.right() - 10.0, rect.bottom() - 1.5),
+            ],
+            Stroke::new(2.0, palette.accent),
         );
     }
-    painter.circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 4.0, dot);
-    painter.text(
-        Pos2::new(rect.left() + 25.0, rect.center().y),
+
+    painter.circle_filled(Pos2::new(rect.left() + 18.0, rect.center().y), 3.5, dot);
+    let text_left = rect.left() + 30.0;
+    let text_right = rect.right() - 32.0;
+    let clip = Rect::from_min_max(
+        Pos2::new(text_left, rect.top()),
+        Pos2::new(text_right.max(text_left + 4.0), rect.bottom()),
+    );
+    painter.with_clip_rect(clip).text(
+        Pos2::new(text_left, rect.center().y),
         Align2::LEFT_CENTER,
         title,
         font,
-        palette.fg,
+        if selected { palette.fg } else { palette.dim },
     );
 
     let close_rect =
-        Rect::from_center_size(Pos2::new(rect.right() - 13.0, rect.center().y), Vec2::splat(18.0));
-    let close_response = ui.interact(close_rect, Id::unique(("tab-close", title)), Sense::click());
-    let close_color = if close_response.hovered() { palette.error } else { palette.dim };
-    painter.text(
-        close_rect.center(),
-        Align2::CENTER_CENTER,
-        "Ã—",
-        FontId::proportional(14.0),
-        close_color,
-    );
+        Rect::from_center_size(Pos2::new(rect.right() - 16.0, rect.center().y), Vec2::splat(20.0));
+    let close_response = ui
+        .interact(close_rect, Id::unique(("tab-close", title)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if close_response.hovered() {
+        ui.painter().rect_filled(
+            close_rect,
+            CornerRadius::same(Metrics::RADIUS_SM),
+            palette.error_soft,
+        );
+    }
+    let close_color = if close_response.hovered() { palette.error } else { palette.faint };
+    widgets::paint_icon(ui.painter(), close_rect.shrink(4.5), Icon::Close, close_color);
 
     TabAction { select: response.clicked(), close: close_response.clicked() }
 }

@@ -16,6 +16,8 @@ pub struct TerminalOutput {
     pub input: Vec<u8>,
     /// A new PTY size `(columns, rows)` when the viewport changed.
     pub resize: Option<(u16, u16)>,
+    /// Whether the terminal currently has keyboard focus.
+    pub focused: bool,
 }
 
 /// Draw `emulator` and collect input.
@@ -60,18 +62,9 @@ pub fn show(
     draw_screen(&painter, rect, emulator, theme, palette, &font, cell_w, cell_h, cols, rows);
     draw_cursor(&painter, rect, emulator, palette, &font, cell_w, cell_h, cols, rows);
 
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0, palette.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
-
     let input = if response.has_focus() { collect_input(&ctx, emulator) } else { Vec::new() };
 
-    TerminalOutput { input, resize }
+    TerminalOutput { input, resize, focused: response.has_focus() }
 }
 
 /// Monospace cell size in points, derived from the current font.
