@@ -152,7 +152,7 @@ impl ConfigPaths {
 
         let keys_file = self.keys_file();
         if !keys_file.exists() {
-            let header = "# ZackSSH keys — managed by the desktop app and safe to edit by hand.\n";
+            let header = "# ZackSSH keys - managed by the desktop app and safe to edit by hand.\n";
             write_atomic(&keys_file, header)?;
         }
 
