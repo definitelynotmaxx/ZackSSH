@@ -72,21 +72,6 @@ pub fn auth_color(host: &Host, palette: &Palette) -> Color32 {
     }
 }
 
-/// A rounded square avatar with initials, exactly filling `rect`.
-pub fn paint_avatar(painter: &Painter, rect: Rect, name: &str) {
-    let color = avatar_color(name);
-    let radius = CornerRadius::same((rect.width() * 0.30).round().clamp(4.0, 200.0) as u8);
-    painter.rect_filled(rect, radius, color);
-    let size = (rect.width() * 0.38).clamp(10.0, 40.0);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        initials(name),
-        theme::semibold(size),
-        theme::on_color(color),
-    );
-}
-
 /// A circular avatar with initials, exactly filling `rect`.
 pub fn paint_avatar_round(painter: &Painter, rect: Rect, name: &str) {
     let color = avatar_color(name);
@@ -128,6 +113,13 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+    Linux,
+    Windows,
+    Apple,
+    Router,
+    Database,
+    Cloud,
+    Globe,
 }
 
 /// The ten points of a five-pointed star, clockwise from the top.
@@ -250,6 +242,77 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             );
             painter.rect_stroke(back, CornerRadius::same(0), stroke, StrokeKind::Inside);
             painter.rect_stroke(front, CornerRadius::same(0), stroke, StrokeKind::Inside);
+        }
+        Icon::Windows => {
+            let half = r * 0.40;
+            let off = r * 0.50;
+            for (dx, dy) in [(-off, -off), (off, -off), (-off, off), (off, off)] {
+                let tile = Rect::from_min_max(p(dx - half, dy - half), p(dx + half, dy + half));
+                painter.rect_filled(tile, CornerRadius::same(0), color);
+            }
+        }
+        Icon::Apple => {
+            painter.circle_filled(p(-0.24, 0.10), r * 0.56, color);
+            painter.circle_filled(p(0.24, 0.10), r * 0.56, color);
+            painter.circle_filled(p(0.0, 0.34), r * 0.52, color);
+            painter.line_segment([p(0.0, -0.38), p(0.06, -0.66)], stroke);
+            painter.circle_filled(p(0.26, -0.56), r * 0.15, color);
+        }
+        Icon::Linux => {
+            painter.circle_filled(p(0.0, 0.20), r * 0.52, color);
+            painter.circle_filled(p(0.0, -0.30), r * 0.33, color);
+            painter.add(Shape::convex_polygon(
+                vec![p(-0.24, -0.34), p(-0.56, -0.26), p(-0.24, -0.18)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.circle_filled(p(-0.26, 0.66), r * 0.14, color);
+            painter.circle_filled(p(0.26, 0.66), r * 0.14, color);
+        }
+        Icon::Router => {
+            let body = Rect::from_min_max(p(-0.58, 0.06), p(0.58, 0.58));
+            painter.rect_filled(body, CornerRadius::same((r * 0.12).round().max(1.0) as u8), color);
+            painter.line_segment([p(-0.30, 0.06), p(-0.42, -0.52)], stroke);
+            painter.line_segment([p(0.30, 0.06), p(0.42, -0.52)], stroke);
+            painter.circle_filled(p(-0.42, -0.56), (r * 0.10).max(1.2), color);
+            painter.circle_filled(p(0.42, -0.56), (r * 0.10).max(1.2), color);
+        }
+        Icon::Database => {
+            let rr = 0.46;
+            painter.circle_stroke(p(0.0, -0.30), r * rr, stroke);
+            painter.line_segment([p(-rr, -0.30), p(-rr, 0.30)], stroke);
+            painter.line_segment([p(rr, -0.30), p(rr, 0.30)], stroke);
+            let arc: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = std::f32::consts::PI * (i as f32) / 12.0;
+                    p(rr * t.cos(), 0.30 + rr * t.sin())
+                })
+                .collect();
+            painter.add(Shape::line(arc, stroke));
+        }
+        Icon::Cloud => {
+            painter.circle_filled(p(-0.34, 0.10), r * 0.34, color);
+            painter.circle_filled(p(0.0, -0.10), r * 0.44, color);
+            painter.circle_filled(p(0.36, 0.10), r * 0.34, color);
+            painter.rect_filled(
+                Rect::from_min_max(p(-0.34, 0.06), p(0.36, 0.44)),
+                CornerRadius::same(0),
+                color,
+            );
+        }
+        Icon::Globe => {
+            painter.circle_stroke(c, r * 0.72, stroke);
+            painter.line_segment([p(-0.72, 0.0), p(0.72, 0.0)], stroke);
+            painter.line_segment([p(0.0, -0.72), p(0.0, 0.72)], stroke);
+            for sign in [-1.0_f32, 1.0] {
+                let meridian: Vec<Pos2> = (0..=12)
+                    .map(|i| {
+                        let t = 2.0 * std::f32::consts::PI * (i as f32) / 12.0;
+                        p(sign * 0.34 * t.sin(), 0.72 * t.cos())
+                    })
+                    .collect();
+                painter.add(Shape::line(meridian, stroke));
+            }
         }
     }
 }
@@ -726,6 +789,34 @@ pub fn filter_chip(
     response
 }
 
+/// A small selectable pill without a count, e.g. for picking an icon kind.
+pub fn chip(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
+    let font = theme::medium(12.0);
+    let text_width =
+        ui.painter().layout_no_wrap(label.to_owned(), font.clone(), palette.fg).size().x;
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(text_width + 24.0, 28.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let painter = ui.painter();
+    let fill = if selected {
+        palette.accent_soft
+    } else if response.hovered() {
+        palette.raised
+    } else {
+        palette.surface
+    };
+    let stroke = if selected { palette.accent } else { palette.border };
+    painter.rect(rect, CornerRadius::same(14), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        if selected { palette.fg } else { palette.dim },
+    );
+    response
+}
+
 /// A row in a context menu. Returns `true` when clicked.
 pub fn menu_item(
     ui: &mut Ui,
@@ -774,7 +865,13 @@ pub fn menu_item(
 // -- Host widgets ------------------------------------------------------------
 
 /// A sidebar row for one host. Returns its click response.
-pub fn host_row(ui: &mut Ui, host: &Host, palette: &Palette, selected: bool) -> Response {
+pub fn host_row(
+    ui: &mut Ui,
+    host: &Host,
+    palette: &Palette,
+    selected: bool,
+    icons: &crate::hosticon::HostIcons,
+) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 48.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -801,7 +898,7 @@ pub fn host_row(ui: &mut Ui, host: &Host, palette: &Palette, selected: bool) -> 
 
     let avatar =
         Rect::from_center_size(Pos2::new(rect.left() + 28.0, rect.center().y), Vec2::splat(30.0));
-    paint_avatar(painter, avatar, &host.name);
+    icons.paint(painter, avatar, host, palette);
 
     let text_left = rect.left() + 52.0;
     let text_right = rect.right() - if host.favorite { 30.0 } else { 12.0 };
@@ -852,6 +949,7 @@ pub fn host_card(
     palette: &Palette,
     selected: bool,
     size: Vec2,
+    icons: &crate::hosticon::HostIcons,
 ) -> CardResult {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -883,7 +981,7 @@ pub fn host_card(
 
     let avatar =
         Rect::from_min_size(Pos2::new(rect.left() + 18.0, rect.top() + 18.0), Vec2::splat(40.0));
-    paint_avatar_round(painter, avatar, &host.name);
+    icons.paint(painter, avatar, host, palette);
 
     // Authentication pill in the top-right corner.
     let auth = auth_color(host, palette);

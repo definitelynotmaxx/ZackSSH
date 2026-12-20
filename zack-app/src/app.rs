@@ -130,6 +130,7 @@ struct EditorState {
     save_password: bool,
     favorite: bool,
     theme: Option<String>,
+    icon: String,
     error: Option<String>,
 }
 
@@ -147,6 +148,7 @@ impl EditorState {
             save_password: false,
             favorite: false,
             theme: None,
+            icon: String::new(),
             error: None,
         }
     }
@@ -195,6 +197,7 @@ impl EditorState {
             save_password,
             favorite: host.favorite,
             theme: host.theme.clone(),
+            icon: host.icon.clone().unwrap_or_default(),
             error,
         }
     }
@@ -296,6 +299,7 @@ pub struct ZackApp {
     macros: MacroEngine,
     secrets: Option<SecretStore>,
     wallpaper: Option<egui::TextureHandle>,
+    icons: crate::hosticon::HostIcons,
 
     filter: HostFilter,
     selected: Option<String>,
@@ -365,6 +369,7 @@ impl ZackApp {
             }
         };
 
+        let icons_dir = paths.dir().join("icons");
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             paths,
@@ -380,6 +385,7 @@ impl ZackApp {
             macros,
             secrets,
             wallpaper,
+            icons: crate::hosticon::HostIcons::new(icons_dir),
             filter: HostFilter::All,
             selected: None,
             editor: None,
@@ -798,6 +804,10 @@ impl ZackApp {
             auth,
             theme: editor.theme.clone(),
             favorite: editor.favorite,
+            icon: {
+                let value = editor.icon.trim();
+                if value.is_empty() { None } else { Some(value.to_owned()) }
+            },
             password_enc,
         };
         host.validate()?;
@@ -1103,15 +1113,6 @@ impl ZackApp {
             UiBuilder::new().max_rect(body_rect).layout(Layout::top_down(Align::Min)),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 9.0;
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                    widgets::paint_logo(ui.painter(), rect, &palette);
-                    ui.label(
-                        RichText::new("ZackSSH").font(theme::semibold(16.0)).color(palette.fg),
-                    );
-                });
-                ui.add_space(2.0);
                 if nav_row(ui, &palette, Icon::Server, "Hosts", self.active_session().is_none())
                     .clicked()
                 {
@@ -1137,29 +1138,26 @@ impl ZackApp {
                 if area.width() <= 0.0 || area.height() <= 0.0 {
                     return;
                 }
-                let max_sessions = (area.height() * 0.46).max(44.0);
-                let sessions_height = if self.sessions.is_empty() {
-                    24.0
-                } else {
-                    (26.0 + self.sessions.len() as f32 * 46.0).min(max_sessions)
-                };
-                let sessions_top = (area.bottom() - sessions_height).max(area.top());
+                let entries: Vec<Host> = self
+                    .hosts
+                    .search("")
+                    .into_iter()
+                    .filter_map(|index| self.hosts.hosts().get(index).cloned())
+                    .collect();
+                let favorites = entries.iter().filter(|host| host.favorite).count();
+                let others = entries.len() - favorites;
+                let hosts_height = hosts_content_height(favorites, others, entries.is_empty())
+                    .min((area.height() * 0.60).max(80.0))
+                    .max(24.0);
+                let hosts_rect =
+                    Rect::from_min_size(area.min, Vec2::new(area.width(), hosts_height));
+                let sessions_top = (hosts_rect.bottom() + 12.0).min(area.bottom());
                 let sessions_rect =
                     Rect::from_min_max(Pos2::new(area.left(), sessions_top), area.max);
-                let hosts_rect = Rect::from_min_max(
-                    area.min,
-                    Pos2::new(area.right(), (sessions_top - 8.0).max(area.top())),
-                );
 
                 ui.scope_builder(
                     UiBuilder::new().max_rect(hosts_rect).layout(Layout::top_down(Align::Min)),
                     |ui| {
-                        let entries: Vec<Host> = self
-                            .hosts
-                            .search("")
-                            .into_iter()
-                            .filter_map(|index| self.hosts.hosts().get(index).cloned())
-                            .collect();
                         if entries.is_empty() {
                             widgets::section_label(ui, "HOSTS", &palette);
                         } else {
@@ -1178,8 +1176,13 @@ impl ZackApp {
                                         for host in &favorites {
                                             let selected = self.selected.as_deref()
                                                 == Some(host.name.as_str());
-                                            let response =
-                                                widgets::host_row(ui, host, &palette, selected);
+                                            let response = widgets::host_row(
+                                                ui,
+                                                host,
+                                                &palette,
+                                                selected,
+                                                &self.icons,
+                                            );
                                             if response.double_clicked() {
                                                 action = Some(Action::Connect(host.name.clone()));
                                             } else if response.clicked() {
@@ -1199,8 +1202,13 @@ impl ZackApp {
                                         for host in &others {
                                             let selected = self.selected.as_deref()
                                                 == Some(host.name.as_str());
-                                            let response =
-                                                widgets::host_row(ui, host, &palette, selected);
+                                            let response = widgets::host_row(
+                                                ui,
+                                                host,
+                                                &palette,
+                                                selected,
+                                                &self.icons,
+                                            );
                                             if response.double_clicked() {
                                                 action = Some(Action::Connect(host.name.clone()));
                                             } else if response.clicked() {
@@ -1467,6 +1475,7 @@ impl ZackApp {
                                 &palette,
                                 selected,
                                 Vec2::new(card_width, CARD_HEIGHT),
+                                &self.icons,
                             );
                             if card.response.double_clicked() {
                                 action = Some(Action::Connect(host.name.clone()));
@@ -2512,6 +2521,52 @@ impl ZackApp {
                         });
                 });
 
+                ui.add_space(6.0);
+                ui.label(RichText::new("Icon").font(theme::medium(11.5)).color(palette.dim));
+                ui.add_space(1.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    if widgets::chip(ui, "Auto", editor.icon.trim().is_empty(), &palette).clicked()
+                    {
+                        editor.icon.clear();
+                    }
+                    for kind in crate::hosticon::IconKind::ALL {
+                        let selected =
+                            crate::hosticon::IconKind::from_id(editor.icon.trim()) == Some(kind);
+                        if widgets::chip(ui, kind.label(), selected, &palette).clicked() {
+                            editor.icon = kind.id().to_owned();
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, "Choose image...", ButtonStyle::Secondary, &palette)
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title("Choose a host icon")
+                            .add_filter("Images", &["png", "jpg", "jpeg", "ico", "gif", "bmp", "webp"])
+                            .pick_file()
+                    {
+                        editor.icon = path.to_string_lossy().into_owned();
+                    }
+                    let is_custom = !editor.icon.trim().is_empty()
+                        && crate::hosticon::IconKind::from_id(editor.icon.trim()).is_none();
+                    if is_custom {
+                        ui.label(
+                            RichText::new(editor.icon.clone())
+                                .font(theme::regular(11.0))
+                                .color(palette.dim),
+                        );
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Auto uses the website favicon for domains, otherwise a server icon.",
+                    )
+                    .font(theme::regular(11.0))
+                    .color(palette.dim),
+                );
+
                 if let Some(error) = &editor.error {
                     Frame::NONE
                         .fill(palette.error_soft)
@@ -2613,6 +2668,7 @@ impl eframe::App for ZackApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.icons.sync(&self.ctx, self.hosts.hosts());
         self.layout(ui);
         self.draw_toasts();
         self.draw_modals();
@@ -2620,7 +2676,7 @@ impl eframe::App for ZackApp {
             self.dispatch(action);
         }
         let pending = self.sessions.iter().any(AppSession::is_pending);
-        if pending || !self.toasts.is_empty() {
+        if pending || !self.toasts.is_empty() || self.icons.is_loading() {
             self.ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -2745,6 +2801,25 @@ fn session_row(
     let close = close_response.clicked();
 
     SessionRowResponse { select: response.clicked() && !close, close }
+}
+
+/// Estimated height of the sidebar's host list so the sessions section can sit
+/// right below it instead of being pinned to the bottom.
+fn hosts_content_height(favorites: usize, others: usize, empty: bool) -> f32 {
+    const ROW: f32 = 48.0;
+    const ROW_GAP: f32 = 2.0;
+    const LABEL: f32 = 18.0;
+    if empty {
+        return LABEL;
+    }
+    let mut height = 0.0;
+    if favorites > 0 {
+        height += LABEL + 4.0 + favorites as f32 * (ROW + ROW_GAP) + 10.0;
+    }
+    if others > 0 {
+        height += LABEL + 4.0 + others as f32 * (ROW + ROW_GAP);
+    }
+    height
 }
 
 /// Status color and label for a session state.

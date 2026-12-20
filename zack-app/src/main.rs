@@ -14,6 +14,7 @@
 
 mod app;
 mod autostart;
+mod hosticon;
 mod icon;
 mod session;
 mod terminal;

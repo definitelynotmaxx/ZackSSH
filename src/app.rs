@@ -120,6 +120,9 @@ pub struct HostEditState {
     pub auth: AuthConfig,
     pub theme: String,
     pub favorite: bool,
+    /// Icon carried through an edit so the CLI never drops a value set by the
+    /// desktop client.
+    pub icon: Option<String>,
     /// Encrypted password carried through an edit so the CLI never drops a
     /// secret saved by the desktop client.
     pub password_enc: Option<String>,
@@ -139,6 +142,7 @@ impl HostEditState {
             auth: AuthConfig::Agent,
             theme: String::new(),
             favorite: false,
+            icon: None,
             password_enc: None,
             field: EditField::Name,
             error: None,
@@ -156,6 +160,7 @@ impl HostEditState {
             auth: host.auth.clone(),
             theme: host.theme.clone().unwrap_or_default(),
             favorite: host.favorite,
+            icon: host.icon.clone(),
             password_enc: host.password_enc.clone(),
             field: EditField::Name,
             error: None,
@@ -199,6 +204,7 @@ impl HostEditState {
             auth,
             theme: (!theme.is_empty()).then(|| theme.to_owned()),
             favorite: self.favorite,
+            icon: self.icon.clone(),
             password_enc,
         };
         host.validate()?;

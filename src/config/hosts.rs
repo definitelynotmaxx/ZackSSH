@@ -9,8 +9,15 @@
 //! auth = { type = "agent" }
 //! theme = "dracula"        # optional
 //! favorite = true          # optional
+//! icon = "linux"           # optional: auto (default), a built-in kind, or an image path
 //! password_enc = "v1:..."  # optional, written by the desktop client
 //! ```
+//!
+//! The optional `icon` is used by the desktop app for the host avatar. It is
+//! either one of the built-in kinds (`server`, `linux`, `windows`, `apple`,
+//! `router`, `database`, `cloud`, `globe`) or a path to an image file. When it
+//! is absent the app guesses: it uses the website favicon when the address is a
+//! domain, otherwise a server icon.
 
 use std::path::Path;
 
@@ -78,6 +85,10 @@ pub struct Host {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub favorite: bool,
+    /// Avatar icon: a built-in kind name or a path to an image file. `None`
+    /// lets the desktop app choose automatically (favicon or server icon).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Saved password encrypted by the desktop client (see `crate::secrets`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_enc: Option<String>,
@@ -95,6 +106,7 @@ impl Host {
             auth: AuthConfig::Agent,
             theme: None,
             favorite: false,
+            icon: None,
             password_enc: None,
         }
     }
@@ -139,6 +151,11 @@ impl Host {
             && theme.trim().is_empty()
         {
             return Err("Theme override must not be blank; leave it empty for none.".to_owned());
+        }
+        if let Some(icon) = &self.icon
+            && icon.chars().any(|c| c.is_control())
+        {
+            return Err("Icon must not contain control characters.".to_owned());
         }
         if let Some(encoded) = &self.password_enc {
             if encoded.trim().is_empty() {
@@ -509,6 +526,27 @@ auth = { type = "agent" }
         let removed = store.remove("DB").unwrap();
         assert_eq!(removed.name, "db");
         assert!(store.remove("db").is_none());
+    }
+
+    #[test]
+    fn icon_roundtrips_and_is_optional() {
+        let store = HostStore::from_toml(
+            r#"
+[[host]]
+name = "web"
+address = "example.com"
+user = "root"
+auth = { type = "agent" }
+icon = "linux"
+"#,
+        )
+        .unwrap();
+        assert_eq!(store.get("web").unwrap().icon.as_deref(), Some("linux"));
+        let text = store.to_toml().unwrap();
+        assert!(text.contains("icon = \"linux\""), "{text}");
+
+        let plain = HostStore::from_toml(EXAMPLE).unwrap().to_toml().unwrap();
+        assert!(!plain.contains("icon"), "absent icon is skipped: {plain}");
     }
 
     #[test]

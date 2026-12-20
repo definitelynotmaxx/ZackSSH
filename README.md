@@ -39,6 +39,8 @@
   running while the window is hidden in the system tray.
 - **A start page worth looking at.** The **Hosts** dashboard draws an embedded mountain
   wallpaper behind its host cards, with the card grid and filter chips on top.
+- **Host icons.** Every host gets an avatar: a built-in OS-style icon, the website favicon for
+  domain addresses (downloaded once and cached), or a custom image you pick.
 - **Custom window chrome.** The native title bar is replaced by a compact, theme-aware title
   bar with drag-to-move, double-click to maximize and custom minimize, maximize/restore and
   close buttons. Window edges stay resizable.
@@ -261,12 +263,19 @@ user = "deploy"
 auth = { type = "agent" }  # or { type = "key", path = "~/.ssh/id_ed25519" } / { type = "password" }
 theme = "dracula"          # optional per-host theme override
 favorite = true            # optional, sorted first and shown with a star
+icon = "linux"             # optional avatar: auto (default), a built-in kind, or an image path
 password_enc = "v1:..."    # optional, written by the desktop app (encrypted with secrets.key)
 ```
 
 - `name` must be unique (case-insensitively) and non-empty.
 - `address` and `user` must be non-empty and contain no spaces.
 - `port` must be 1–65535.
+- `icon` is optional and only used by the desktop app for the host avatar. It is one of the
+  built-in kinds `server`, `linux`, `windows`, `apple`, `router`, `database`, `cloud` or
+  `globe`, or a path to an image file (PNG, JPEG, ICO, GIF, BMP or WebP). When it is omitted the
+  app guesses: an address that looks like a domain gets its website favicon (downloaded once and
+  cached under `icons/` in the config folder), anything else gets a server icon. The CLI
+  preserves an existing `icon` when editing a host.
 - `auth` is one of:
   - `{ type = "agent" }` — full auth chain: agent → default key files
     (`~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`) → password prompt.
@@ -378,7 +387,8 @@ Logs go to file only, never to stdout/stderr (which would corrupt the TUI):
 | Card star button | Toggle favorite (favorites sort first and appear in the tray menu first) |
 | Card **...** menu | Open session / Edit host / favorite toggle / Delete host |
 | Filter pills **All / Favorites / Other** | Filter the host grid |
-| **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, password + **Save password (encrypted)** for password auth, favorite, theme override) |
+| **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, password + **Save password (encrypted)** for password auth, favorite, theme override, icon) |
+| Host editor **Icon** | Pick a built-in kind, **Choose image...** for a custom image, or **Auto** (website favicon for domains, else a server icon) |
 | **Delete host** | Delete confirmation |
 | Sidebar footer **Settings** | Settings dialog: **General** (theme, terminal text size, keep running in tray, Start with Windows, config folder and `secrets.key` path) and **Key commands** (macro rows) |
 | Session **Reconnect** / **Close session** | On a dropped session: reconnect with the same config and PTY size, or close the session |

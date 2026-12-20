@@ -690,6 +690,7 @@ fn saved_passwords_are_stored_only_as_ciphertext() {
             auth: AuthConfig::Password,
             theme: None,
             favorite: false,
+            icon: None,
             password_enc: Some("v1:00112233445566778899aabb:deadbeef".to_owned()),
         })
         .expect("valid host");
