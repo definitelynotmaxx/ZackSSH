@@ -1,10 +1,12 @@
-//! The ZackSSH desktop app: one frameless window with browser-style tabs.
+//! The ZackSSH desktop app: one frameless window with a persistent sidebar.
 //!
-//! The Hosts tab is the dashboard for managing saved hosts. Opening a host
-//! adds a session tab in the same window; tabs keep their SSH session alive
-//! while the window is hidden in the system tray. The native Windows title bar
-//! is replaced by a theme-aware custom title bar with drag, minimize,
-//! maximize/restore and close controls.
+//! The sidebar lists saved hosts in its upper section and the currently open
+//! sessions below them. The Hosts start page is the dashboard for managing
+//! saved hosts and paints the bundled mountain wallpaper behind its cards.
+//! Sessions keep running while the window is hidden in the system tray.
+//!
+//! The native Windows title bar is replaced by a theme-aware custom title bar
+//! with drag, minimize, maximize/restore and close controls.
 //!
 //! All chrome is painted with the tokens from [`crate::theme`], and every icon
 //! comes from [`crate::widgets::paint_icon`], so no Unicode symbol or emoji is
@@ -14,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout, Margin,
-    PointerButton, Pos2, Rect, ResizeDirection, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    Ui, UiBuilder, Vec2,
+    PointerButton, Pos2, Rect, ResizeDirection, Response, RichText, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, UiBuilder, Vec2,
 };
 use zackssh::config::{
     AuthConfig, ConfigPaths, Host, HostStore, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE,
@@ -36,7 +38,7 @@ use crate::widgets::{self, ButtonStyle, Icon};
 const TOAST_TTL: f64 = 4.5;
 
 /// Sidebar width in points.
-const SIDEBAR_WIDTH: f32 = 252.0;
+const SIDEBAR_WIDTH: f32 = 264.0;
 
 /// Gap between host cards in the grid.
 const CARD_GAP: f32 = 14.0;
@@ -49,9 +51,6 @@ const CARD_HEIGHT: f32 = 128.0;
 
 /// Height of the custom title bar.
 const TITLE_BAR_HEIGHT: f32 = 40.0;
-
-/// Height of the browser-style tab strip.
-const TAB_BAR_HEIGHT: f32 = 40.0;
 
 /// PTY size requested before the first frame measures the real viewport.
 const DEFAULT_COLS: u16 = 100;
@@ -291,13 +290,13 @@ pub struct ZackApp {
 
     bridge: Bridge,
     sessions: Vec<AppSession>,
-    /// `None` shows the Hosts dashboard; `Some(index)` shows that session tab.
+    /// `None` shows the Hosts start page; `Some(index)` shows that session.
     active: Option<usize>,
     next_id: u64,
     macros: MacroEngine,
     secrets: Option<SecretStore>,
+    wallpaper: Option<egui::TextureHandle>,
 
-    search: String,
     filter: HostFilter,
     selected: Option<String>,
 
@@ -331,6 +330,13 @@ impl ZackApp {
         let bridge = Bridge::new(&cc.egui_ctx)?;
 
         let mut startup_errors = Vec::new();
+        let wallpaper = match crate::wallpaper::load(&cc.egui_ctx) {
+            Ok(texture) => Some(texture),
+            Err(err) => {
+                startup_errors.push(err);
+                None
+            }
+        };
         let mut host_store = HostStore::default();
         match hosts {
             Ok(store) => host_store = store,
@@ -373,7 +379,7 @@ impl ZackApp {
             next_id: 1,
             macros,
             secrets,
-            search: String::new(),
+            wallpaper,
             filter: HostFilter::All,
             selected: None,
             editor: None,
@@ -867,15 +873,15 @@ impl ZackApp {
             .frame(Frame::NONE.fill(palette.sidebar))
             .show(ui, |ui| self.title_bar(ui));
 
-        egui::Panel::top("zack-tabs")
-            .exact_size(TAB_BAR_HEIGHT)
-            .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(10, 4)))
-            .show(ui, |ui| self.tab_bar(ui));
-
         egui::Panel::bottom("zack-status")
             .exact_size(30.0)
             .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(16, 4)))
             .show(ui, |ui| self.status_bar(ui));
+
+        egui::Panel::left("zack-sidebar")
+            .exact_size(SIDEBAR_WIDTH)
+            .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(12, 14)))
+            .show(ui, |ui| self.sidebar(ui));
 
         if let Some(index) = active {
             egui::CentralPanel::default()
@@ -889,18 +895,14 @@ impl ZackApp {
                     self.session_view(ui, index);
                 });
         } else {
-            egui::Panel::left("zack-sidebar")
-                .exact_size(SIDEBAR_WIDTH)
-                .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(12, 14)))
-                .show(ui, |ui| self.sidebar(ui));
-
             egui::CentralPanel::default()
                 .frame(Frame::NONE.fill(palette.bg).inner_margin(Margin::symmetric(26, 20)))
                 .show(ui, |ui| {
-                    theme::paint_background(
+                    crate::wallpaper::paint(
                         ui.painter(),
                         ui.max_rect().expand2(Vec2::new(26.0, 20.0)),
                         &palette,
+                        self.wallpaper.as_ref(),
                     );
                     self.dashboard(ui);
                 });
@@ -1086,77 +1088,15 @@ impl ZackApp {
         }
     }
 
-    fn tab_bar(&mut self, ui: &mut Ui) {
-        let palette = self.palette;
-        let rect = ui.max_rect();
-        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, palette.border));
-        let active = self.active_session();
-        let mut action = None;
-
-        ScrollArea::horizontal().id_salt("zack-tabs-scroll").auto_shrink([false, false]).show(
-            ui,
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-                    let hosts_tab = view_tab(
-                        ui,
-                        &palette,
-                        "Hosts",
-                        TabLead::Icon(Icon::Server),
-                        active.is_none(),
-                        false,
-                        ui.make_persistent_id("zack-tab-hosts"),
-                    );
-                    if hosts_tab.select {
-                        action = Some(Action::ShowDashboard);
-                    }
-                    for (index, session) in self.sessions.iter().enumerate() {
-                        let (dot, _) = session_status(&session.state, &palette);
-                        let id = ui.make_persistent_id(("zack-tab-session", session.id));
-                        let tab = view_tab(
-                            ui,
-                            &palette,
-                            &session.name,
-                            TabLead::Dot(dot),
-                            active == Some(index),
-                            true,
-                            id,
-                        );
-                        if tab.close {
-                            action = Some(Action::CloseSession(index));
-                        } else if tab.select {
-                            action = Some(Action::ActivateSession(index));
-                        }
-                    }
-                    if widgets::icon_button_tip(
-                        ui,
-                        Icon::Plus,
-                        "New host",
-                        ButtonStyle::Ghost,
-                        &palette,
-                    )
-                    .clicked()
-                    {
-                        action = Some(Action::NewHost);
-                    }
-                });
-            },
-        );
-
-        if action.is_some() {
-            self.action = action;
-        }
-    }
-
     // -- dashboard --------------------------------------------------------
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let full = ui.available_rect_before_wrap();
         let footer_height = 40.0;
-        let body_bottom = (full.bottom() - footer_height).max(full.top());
-        let body_rect = Rect::from_min_max(full.min, Pos2::new(full.right(), body_bottom));
-        let footer_rect = Rect::from_min_max(Pos2::new(full.left(), body_bottom), full.max);
+        let footer_top = (full.bottom() - footer_height).max(full.top());
+        let body_rect = Rect::from_min_max(full.min, Pos2::new(full.right(), footer_top));
+        let footer_rect = Rect::from_min_max(Pos2::new(full.left(), footer_top), full.max);
         let mut action = None;
 
         ui.scope_builder(
@@ -1171,8 +1111,13 @@ impl ZackApp {
                         RichText::new("ZackSSH").font(theme::semibold(16.0)).color(palette.fg),
                     );
                 });
-                ui.add_space(6.0);
-                widgets::search_field(ui, &mut self.search, "Search hosts", &palette);
+                ui.add_space(2.0);
+                if nav_row(ui, &palette, Icon::Server, "Hosts", self.active_session().is_none())
+                    .clicked()
+                {
+                    action = Some(Action::ShowDashboard);
+                }
+                ui.add_space(2.0);
                 if widgets::button_sized(
                     ui,
                     "New host",
@@ -1186,65 +1131,153 @@ impl ZackApp {
                 {
                     action = Some(Action::NewHost);
                 }
-                ui.add_space(4.0);
+                ui.add_space(2.0);
 
-                let entries: Vec<Host> = self
-                    .hosts
-                    .search(&self.search)
-                    .into_iter()
-                    .filter_map(|index| self.hosts.hosts().get(index).cloned())
-                    .collect();
-                let searching = !self.search.trim().is_empty();
-                if entries.is_empty() {
-                    let text = if searching {
-                        "No hosts match your search."
-                    } else {
-                        "No hosts yet. Add your server above."
-                    };
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(text).font(theme::regular(12.0)).color(palette.dim));
+                let area = ui.available_rect_before_wrap();
+                if area.width() <= 0.0 || area.height() <= 0.0 {
+                    return;
+                }
+                let max_sessions = (area.height() * 0.46).max(44.0);
+                let sessions_height = if self.sessions.is_empty() {
+                    24.0
                 } else {
-                    let favorites: Vec<&Host> =
-                        entries.iter().filter(|host| host.favorite).collect();
-                    let others: Vec<&Host> = entries.iter().filter(|host| !host.favorite).collect();
-                    ScrollArea::vertical()
-                        .id_salt("zack-sidebar-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            if !favorites.is_empty() {
-                                widgets::section_label(ui, "FAVORITES", &palette);
-                                ui.add_space(2.0);
-                                for host in &favorites {
-                                    let selected =
-                                        self.selected.as_deref() == Some(host.name.as_str());
-                                    let response = widgets::host_row(ui, host, &palette, selected);
-                                    if response.double_clicked() {
-                                        action = Some(Action::Connect(host.name.clone()));
-                                    } else if response.clicked() {
-                                        action = Some(Action::Select(host.name.clone()));
+                    (26.0 + self.sessions.len() as f32 * 46.0).min(max_sessions)
+                };
+                let sessions_top = (area.bottom() - sessions_height).max(area.top());
+                let sessions_rect =
+                    Rect::from_min_max(Pos2::new(area.left(), sessions_top), area.max);
+                let hosts_rect = Rect::from_min_max(
+                    area.min,
+                    Pos2::new(area.right(), (sessions_top - 8.0).max(area.top())),
+                );
+
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(hosts_rect).layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        let entries: Vec<Host> = self
+                            .hosts
+                            .search("")
+                            .into_iter()
+                            .filter_map(|index| self.hosts.hosts().get(index).cloned())
+                            .collect();
+                        if entries.is_empty() {
+                            widgets::section_label(ui, "HOSTS", &palette);
+                        } else {
+                            let favorites: Vec<&Host> =
+                                entries.iter().filter(|host| host.favorite).collect();
+                            let others: Vec<&Host> =
+                                entries.iter().filter(|host| !host.favorite).collect();
+                            ScrollArea::vertical()
+                                .id_salt("zack-sidebar-hosts")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    if !favorites.is_empty() {
+                                        widgets::section_label(ui, "FAVORITES", &palette);
+                                        ui.add_space(2.0);
+                                        for host in &favorites {
+                                            let selected = self.selected.as_deref()
+                                                == Some(host.name.as_str());
+                                            let response =
+                                                widgets::host_row(ui, host, &palette, selected);
+                                            if response.double_clicked() {
+                                                action = Some(Action::Connect(host.name.clone()));
+                                            } else if response.clicked() {
+                                                action = Some(Action::Select(host.name.clone()));
+                                            }
+                                        }
+                                        ui.add_space(10.0);
                                     }
-                                }
-                                ui.add_space(10.0);
-                            }
-                            if !others.is_empty() {
-                                let title =
-                                    if favorites.is_empty() { "HOSTS" } else { "OTHER HOSTS" };
-                                widgets::section_label(ui, title, &palette);
-                                ui.add_space(2.0);
-                                for host in &others {
-                                    let selected =
-                                        self.selected.as_deref() == Some(host.name.as_str());
-                                    let response = widgets::host_row(ui, host, &palette, selected);
-                                    if response.double_clicked() {
-                                        action = Some(Action::Connect(host.name.clone()));
-                                    } else if response.clicked() {
-                                        action = Some(Action::Select(host.name.clone()));
+                                    if !others.is_empty() {
+                                        let title = if favorites.is_empty() {
+                                            "HOSTS"
+                                        } else {
+                                            "OTHER HOSTS"
+                                        };
+                                        widgets::section_label(ui, title, &palette);
+                                        ui.add_space(2.0);
+                                        for host in &others {
+                                            let selected = self.selected.as_deref()
+                                                == Some(host.name.as_str());
+                                            let response =
+                                                widgets::host_row(ui, host, &palette, selected);
+                                            if response.double_clicked() {
+                                                action = Some(Action::Connect(host.name.clone()));
+                                            } else if response.clicked() {
+                                                action = Some(Action::Select(host.name.clone()));
+                                            }
+                                        }
                                     }
-                                }
+                                });
+                        }
+                    },
+                );
+
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(sessions_rect).layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        let (line, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 1.0),
+                            Sense::hover(),
+                        );
+                        ui.painter().hline(
+                            line.x_range(),
+                            line.center().y,
+                            Stroke::new(1.0, palette.border),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            widgets::section_label(ui, "SESSIONS", &palette);
+                            if !self.sessions.is_empty() {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(self.sessions.len().to_string())
+                                            .font(theme::regular(10.5))
+                                            .color(palette.faint),
+                                    );
+                                });
                             }
                         });
-                }
+                        if self.sessions.is_empty() {
+                            return;
+                        }
+                        ui.add_space(2.0);
+                        let rows: Vec<(usize, u64, String, String, Color32)> = self
+                            .sessions
+                            .iter()
+                            .enumerate()
+                            .map(|(index, session)| {
+                                let (dot, _) = session_status(&session.state, &palette);
+                                (
+                                    index,
+                                    session.id,
+                                    session.name.clone(),
+                                    session.endpoint.clone(),
+                                    dot,
+                                )
+                            })
+                            .collect();
+                        let active = self.active_session();
+                        ScrollArea::vertical()
+                            .id_salt("zack-sidebar-sessions")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for (index, id, name, endpoint, dot) in rows {
+                                    let selected = active == Some(index);
+                                    let row_id = ui.make_persistent_id(("zack-session-close", id));
+                                    let row = session_row(
+                                        ui, &palette, &name, &endpoint, dot, selected, row_id,
+                                    );
+                                    if row.close {
+                                        action = Some(Action::CloseSession(index));
+                                    } else if row.select {
+                                        action = Some(Action::ActivateSession(index));
+                                    }
+                                }
+                            });
+                    },
+                );
             },
         );
 
@@ -1309,12 +1342,6 @@ impl ZackApp {
                         format!("{host_count} hosts")
                     };
                     ui.label(RichText::new(hosts).font(theme::regular(11.0)).color(palette.faint));
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("Double-click a host to open a tab")
-                            .font(theme::regular(11.0))
-                            .color(palette.faint),
-                    );
                 });
             }
         });
@@ -1345,11 +1372,6 @@ impl ZackApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.label(RichText::new("Hosts").font(theme::semibold(30.0)).color(palette.fg));
-                ui.label(
-                    RichText::new("Manage your saved hosts and open them in tabs")
-                        .font(theme::regular(12.5))
-                        .color(palette.dim),
-                );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button_with_icon(
@@ -1410,7 +1432,7 @@ impl ZackApp {
 
         let entries: Vec<Host> = self
             .hosts
-            .search(&self.search)
+            .search("")
             .into_iter()
             .filter_map(|index| self.hosts.hosts().get(index).cloned())
             .filter(|host| self.filter.matches(host))
@@ -1471,7 +1493,7 @@ impl ZackApp {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     if widgets::menu_item(
                                         ui,
-                                        "Open in tab",
+                                        "Open session",
                                         Some(Icon::Enter),
                                         false,
                                         &palette,
@@ -1540,9 +1562,7 @@ impl ZackApp {
     }
 
     fn empty_state(&mut self, ui: &mut Ui, palette: &Palette) {
-        let searching = !self.search.trim().is_empty();
         let filtered = self.filter != HostFilter::All;
-        let mut clear_search = false;
         let mut show_all = false;
         let mut add_host = false;
 
@@ -1564,22 +1584,16 @@ impl ZackApp {
                 palette.accent,
             );
             ui.add_space(14.0);
-            let (title, subtitle) = if searching {
-                ("No matching hosts", "Try a different name, address or user.")
-            } else if filtered {
+            let (title, subtitle) = if filtered {
                 ("Nothing in this view", "Switch filters or add a new host.")
             } else {
-                ("No hosts yet", "Add your first server and open it in a tab with a double-click.")
+                ("No hosts yet", "Add your first server to get started.")
             };
             ui.label(RichText::new(title).font(theme::semibold(20.0)).color(palette.fg));
             ui.add_space(3.0);
             ui.label(RichText::new(subtitle).font(theme::regular(12.5)).color(palette.dim));
             ui.add_space(16.0);
-            if searching {
-                if widgets::button(ui, "Clear search", ButtonStyle::Secondary, palette).clicked() {
-                    clear_search = true;
-                }
-            } else if filtered {
+            if filtered {
                 if widgets::button(ui, "Show all hosts", ButtonStyle::Secondary, palette).clicked()
                 {
                     show_all = true;
@@ -1597,9 +1611,6 @@ impl ZackApp {
             }
         });
 
-        if clear_search {
-            self.search.clear();
-        }
         if show_all {
             self.filter = HostFilter::All;
         }
@@ -1608,7 +1619,7 @@ impl ZackApp {
         }
     }
 
-    // -- session tab ------------------------------------------------------
+    // -- session ----------------------------------------------------------
 
     fn session_view(&mut self, ui: &mut Ui, index: usize) {
         let palette = self.palette;
@@ -1649,7 +1660,7 @@ impl ZackApp {
                 if ended {
                     if widgets::button_sized(
                         ui,
-                        "Close tab",
+                        "Close session",
                         None,
                         ButtonStyle::Secondary,
                         &palette,
@@ -1791,7 +1802,7 @@ impl ZackApp {
                         {
                             reconnect_clicked = true;
                         }
-                        if widgets::button(ui, "Close tab", ButtonStyle::Secondary, &palette)
+                        if widgets::button(ui, "Close session", ButtonStyle::Secondary, &palette)
                             .clicked()
                         {
                             close_clicked = true;
@@ -2049,7 +2060,7 @@ impl ZackApp {
                                         setting_row(
                                             ui,
                                             "Theme",
-                                            "Colors for the app and terminal tabs.",
+                                            "Colors for the app and terminal sessions.",
                                             &palette,
                                             |ui| {
                                                 egui::ComboBox::from_id_salt("settings-theme")
@@ -2081,7 +2092,7 @@ impl ZackApp {
                                         setting_row(
                                             ui,
                                             "Terminal text size",
-                                            "Point size used in terminal tabs.",
+                                            "Point size used in terminal sessions.",
                                             &palette,
                                             |ui| {
                                                 if widgets::icon_button(
@@ -2132,7 +2143,7 @@ impl ZackApp {
                                     .show(ui, |ui| {
                                         ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
                                         let tray_description = if tray_supported {
-                                            "Closing the window keeps ZackSSH and its tabs running in the system tray. Open hosts from the tray menu."
+                                            "Closing the window keeps ZackSSH and its sessions running in the system tray. Open hosts from the tray menu."
                                         } else {
                                             "Only available on Windows."
                                         };
@@ -2225,7 +2236,7 @@ impl ZackApp {
                             }
                             SettingsTab::KeyCommands => {
                                 ui.label(
-                                    RichText::new("Press a key in a terminal tab to send its command instead of the key's normal input. Key names look like F3, Ctrl+Shift+R or Alt+1.")
+                                    RichText::new("Press a key in a terminal session to send its command instead of the key's normal input. Key names look like F3, Ctrl+Shift+R or Alt+1.")
                                         .font(theme::regular(12.0))
                                         .color(palette.dim),
                                 );
@@ -2623,41 +2634,57 @@ impl Drop for ZackApp {
 
 // -- helpers -----------------------------------------------------------------
 
-struct TabResponse {
+struct SessionRowResponse {
     select: bool,
     close: bool,
 }
 
-/// Leading marker of a tab: an icon for the Hosts tab or a status dot for a
-/// session tab.
-enum TabLead {
-    Icon(Icon),
-    Dot(Color32),
+/// A sidebar navigation row (icon + label) that highlights when active.
+fn nav_row(ui: &mut Ui, palette: &Palette, icon: Icon, label: &str, selected: bool) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let radius = CornerRadius::same(Metrics::RADIUS_SM);
+    if selected {
+        ui.painter().rect(
+            rect,
+            radius,
+            palette.surface,
+            Stroke::new(1.0, palette.border),
+            StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, radius, palette.raised);
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(16.0)),
+        icon,
+        if selected { palette.accent } else { palette.dim },
+    );
+    ui.painter().text(
+        Pos2::new(rect.left() + 40.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        if selected { theme::medium(13.0) } else { theme::regular(13.0) },
+        if selected { palette.fg } else { palette.dim },
+    );
+    response
 }
 
-/// One tab in the browser-style tab strip.
-fn view_tab(
+/// One running session in the sidebar: status dot, name and endpoint, plus a
+/// close button on the right.
+fn session_row(
     ui: &mut Ui,
     palette: &Palette,
-    title: &str,
-    lead: TabLead,
+    name: &str,
+    endpoint: &str,
+    dot: Color32,
     selected: bool,
-    closable: bool,
     id: Id,
-) -> TabResponse {
-    let font = if selected { theme::medium(12.5) } else { theme::regular(12.5) };
-    let galley = ui.painter().layout_no_wrap(title.to_owned(), font.clone(), palette.fg);
-    let text_width = galley.size().x.min(170.0);
-    let mut width = 12.0 + text_width + 12.0;
-    match lead {
-        TabLead::Icon(_) => width += 20.0,
-        TabLead::Dot(_) => width += 14.0,
-    }
-    if closable {
-        width += 24.0;
-    }
-
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+) -> SessionRowResponse {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let hovered = response.hovered();
     let radius = CornerRadius::same(Metrics::RADIUS_SM);
@@ -2670,62 +2697,54 @@ fn view_tab(
             StrokeKind::Inside,
         );
         let bar = Rect::from_min_max(
-            Pos2::new(rect.left() + 12.0, rect.bottom() - 3.0),
-            Pos2::new(rect.right() - 12.0, rect.bottom() - 1.0),
+            Pos2::new(rect.left() + 1.0, rect.top() + 8.0),
+            Pos2::new(rect.left() + 3.0, rect.bottom() - 8.0),
         );
         ui.painter().rect_filled(bar, CornerRadius::same(1), palette.accent);
     } else if hovered {
         ui.painter().rect_filled(rect, radius, palette.raised);
     }
 
-    let mut x = rect.left() + 12.0;
-    match lead {
-        TabLead::Icon(icon) => {
-            let icon_rect =
-                Rect::from_min_size(Pos2::new(x, rect.center().y - 8.0), Vec2::splat(16.0));
-            widgets::paint_icon(
-                ui.painter(),
-                icon_rect,
-                icon,
-                if selected { palette.accent } else { palette.dim },
-            );
-            x += 20.0;
-        }
-        TabLead::Dot(dot) => {
-            ui.painter().circle_filled(Pos2::new(x + 4.0, rect.center().y), 3.5, dot);
-            x += 14.0;
-        }
-    }
-    let text_color = if selected || hovered { palette.fg } else { palette.dim };
-    let clip =
-        Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(text_width + 1.0, rect.height()));
-    let painter = ui.painter().with_clip_rect(ui.painter().clip_rect().intersect(clip));
-    painter.text(Pos2::new(x, rect.center().y - 1.0), Align2::LEFT_CENTER, title, font, text_color);
+    ui.painter().circle_filled(Pos2::new(rect.left() + 16.0, rect.center().y), 4.0, dot);
 
-    let mut close = false;
-    if closable {
-        let close_rect = Rect::from_center_size(
-            Pos2::new(rect.right() - 16.0, rect.center().y - 1.0),
-            Vec2::splat(18.0),
-        );
-        let close_response = ui
-            .interact(close_rect, id.with("close"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if close_response.hovered() {
-            ui.painter().rect_filled(close_rect, CornerRadius::same(4), palette.raised);
-        }
-        widgets::paint_icon(
-            ui.painter(),
-            Rect::from_center_size(close_rect.center(), Vec2::splat(11.0)),
-            Icon::Close,
-            if close_response.hovered() { palette.fg } else { palette.dim },
-        );
-        if close_response.clicked() {
-            close = true;
-        }
-    }
+    let text_left = rect.left() + 32.0;
+    let text_right = rect.right() - 34.0;
+    let clip = Rect::from_min_max(
+        Pos2::new(text_left, rect.top()),
+        Pos2::new(text_right.max(text_left + 20.0), rect.bottom()),
+    );
+    let content = ui.painter().with_clip_rect(ui.painter().clip_rect().intersect(clip));
+    content.text(
+        Pos2::new(text_left, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        name,
+        theme::medium(12.5),
+        palette.fg,
+    );
+    content.text(
+        Pos2::new(text_left, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        endpoint,
+        theme::regular(11.0),
+        palette.dim,
+    );
 
-    TabResponse { select: response.clicked() && !close, close }
+    let close_rect =
+        Rect::from_center_size(Pos2::new(rect.right() - 16.0, rect.center().y), Vec2::splat(20.0));
+    let close_response =
+        ui.interact(close_rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    if close_response.hovered() {
+        ui.painter().rect_filled(close_rect, CornerRadius::same(4), palette.raised);
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(close_rect.center(), Vec2::splat(11.0)),
+        Icon::Close,
+        if close_response.hovered() { palette.fg } else { palette.dim },
+    );
+    let close = close_response.clicked();
+
+    SessionRowResponse { select: response.clicked() && !close, close }
 }
 
 /// Status color and label for a session state.

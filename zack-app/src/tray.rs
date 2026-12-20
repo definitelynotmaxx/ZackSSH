@@ -18,7 +18,7 @@ pub enum TrayCommand {
     Open,
     /// Show the main window and open its settings dialog.
     Settings,
-    /// Open a session tab for the named host and show the main window.
+    /// Open a session for the named host and show the main window.
     Connect(String),
     /// Exit the application.
     Quit,

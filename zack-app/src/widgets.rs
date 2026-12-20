@@ -113,7 +113,6 @@ pub fn paint_logo(painter: &Painter, rect: Rect, palette: &Palette) {
 /// Small vector icons drawn with the painter.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
-    Search,
     Plus,
     Minus,
     Close,
@@ -159,10 +158,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             painter.line_segment([p(-0.5, -0.5), p(0.5, 0.5)], stroke);
             painter.line_segment([p(0.5, -0.5), p(-0.5, 0.5)], stroke);
-        }
-        Icon::Search => {
-            painter.circle_stroke(p(-0.14, -0.14), r * 0.50, stroke);
-            painter.line_segment([p(0.24, 0.24), p(0.68, 0.68)], stroke);
         }
         Icon::Star | Icon::StarFilled => {
             let points = star_points(c, r * 0.96, r * 0.43);
@@ -510,21 +505,6 @@ pub fn password_edit(ui: &mut Ui, value: &mut String, hint: &str, palette: &Pale
                 .text_color(palette.fg)
                 .font(theme::regular(13.5))
                 .desired_width(f32::INFINITY),
-        )
-    })
-}
-
-/// A search field with a leading magnifier icon.
-pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str, palette: &Palette) -> Response {
-    styled_field(ui, Some(Icon::Search), palette, |ui| {
-        let width = (ui.available_width() - 2.0).max(40.0);
-        ui.add(
-            TextEdit::singleline(value)
-                .frame(Frame::NONE)
-                .hint_text(RichText::new(hint).color(palette.faint))
-                .text_color(palette.fg)
-                .font(theme::regular(13.0))
-                .desired_width(width),
         )
     })
 }
@@ -995,25 +975,6 @@ pub fn host_card(
         Rect::from_center_size(menu_rect.center(), Vec2::splat(14.0)),
         Icon::Dots,
         if menu.hovered() { palette.fg } else { palette.dim },
-    );
-
-    let hint_left = star_rect.right() + 5.0;
-    let hint_right = (menu_rect.left() - 4.0).max(hint_left + 10.0);
-    let hint_clip = Rect::from_min_max(
-        Pos2::new(hint_left, rect.bottom() - 34.0),
-        Pos2::new(hint_right, rect.bottom() - 6.0),
-    );
-    let (hint, hint_color) = if hovered {
-        ("Open terminal", palette.accent)
-    } else {
-        ("Double-click to open", palette.faint)
-    };
-    painter.with_clip_rect(hint_clip).text(
-        Pos2::new(hint_left, rect.bottom() - 20.0),
-        Align2::LEFT_CENTER,
-        hint,
-        theme::medium(11.0),
-        hint_color,
     );
 
     CardResult { response, favorite, menu }

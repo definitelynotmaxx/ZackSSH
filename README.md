@@ -33,10 +33,12 @@
 - **Two front-ends, one config.** The desktop app (`zack-app`) and the terminal client (`zack`)
   are built on the same library and read the same `hosts.toml`, `macros.toml` and themes.
   Add a host in one, connect to it from the other.
-- **Browser-style tabs in one window.** Double-click a host in the dashboard and it opens as a
-  tab in the same window, next to the **Hosts** tab. Each tab keeps its own SSH session,
-  terminal and optional per-host theme alive. Sessions keep running while the window is
-  hidden in the system tray.
+- **Persistent sidebar.** Saved hosts sit at the top of the left sidebar and every running
+  session below them, each with a live status dot. Click a host to select it, double-click to
+  open a session; click a session row to switch to it or its **×** to close it. Sessions keep
+  running while the window is hidden in the system tray.
+- **A start page worth looking at.** The **Hosts** dashboard draws an embedded mountain
+  wallpaper behind its host cards, with the card grid and filter chips on top.
 - **Custom window chrome.** The native title bar is replaced by a compact, theme-aware title
   bar with drag-to-move, double-click to maximize and custom minimize, maximize/restore and
   close buttons. Window edges stay resizable.
@@ -125,16 +127,17 @@ cargo install --path .
 
 **Desktop app:** launch `zack-app` (or **ZackSSH** from the Start Menu). Click **New host**,
 fill in name, address, port, user and auth method, save. **Double-click a host card** (or a row
-in the sidebar, or use its **...** menu) to open it in a new tab — the connection starts
-immediately. Use the tab strip to switch between the **Hosts** dashboard and any number of
-sessions, and the small **×** on a session tab to close it. Type in the terminal; `F3` runs
+in the sidebar, or use its **...** menu) to open a session — the connection starts immediately.
+The left sidebar keeps saved hosts at the top and your running sessions below them: click a
+session row to switch to it, or its **×** to close it, and use the **Hosts** row to return to
+the dashboard. Type in the terminal; `F3` runs
 `clear`. When a session drops, **Reconnect** retries with the same host and PTY size. For
 password hosts, tick **Save password (encrypted)** in the host editor to skip the prompt next
 time. The **Settings** button in the sidebar footer opens a tabbed dialog: **General**
 (theme, terminal text size, keep running in the tray, Start with Windows, storage paths) and
 **Key commands** (add, edit, reorder-by-key and remove macros and what they send). With
-**Keep running in tray** on, closing the window keeps ZackSSH and its tabs in the system tray;
-click the tray icon for a menu of all hosts that opens them in tabs in the main window, plus
+**Keep running in tray** on, closing the window keeps ZackSSH and its sessions in the system tray;
+click the tray icon for a menu of all hosts that opens them in the main window, plus
 **Open ZackSSH**, **Settings** and **Quit**. **Start with Windows** launches the app hidden in
 the tray when you sign in.
 
@@ -214,7 +217,7 @@ Rules:
   `"Alt+Shift+q"` are the same chord; `"Alt+q"` is Alt + lowercase q. The built-in quit
   shortcut is plain `Alt+q`, so a macro that *replaces* quit is written `key = "Alt+q"`.
 - Active macros are shown in the status bar hints and in the `?` help dialog (CLI). In the
-  desktop app, macros are resolved for keys pressed in a focused terminal tab; **Settings →
+  desktop app, macros are resolved for keys pressed in a focused terminal session; **Settings →
   Key commands** edits `macros.toml` with a row per binding (key, optional label, **Send
   Enter**, command), validates keys before saving and applies changes immediately. Extra
   actions of a hand-edited multi-action binding are preserved when saving from the desktop app.
@@ -368,33 +371,31 @@ Logs go to file only, never to stdout/stderr (which would corrupt the TUI):
 | Title bar drag / double-click | Move the window / maximize or restore |
 | Title bar minimize, maximize/restore, close | Window controls (close hides to tray when **Keep running in tray** is on) |
 | Window borders and corners | Resize the frameless window (disabled while maximized) |
-| **Hosts** tab | Back to the dashboard; sessions keep running |
-| Session tab / tab **×** | Switch to a session tab / close it (disconnects that session) |
-| Tab strip **+** | Open the host editor for a new host |
-| Double-click a host card / sidebar row | Open the host in a new session tab |
-| Single click a host | Select it (highlight) |
+| Sidebar **Hosts** row | Back to the dashboard; sessions keep running |
+| Sidebar host row | Single click selects it, double-click opens a session |
+| Sidebar session row / session **×** | Switch to that session / close it (disconnects that session) |
+| **New host** (sidebar) | Open the host editor for a new host |
 | Card star button | Toggle favorite (favorites sort first and appear in the tray menu first) |
-| Card **...** menu | Open in tab / Edit host / favorite toggle / Delete host |
+| Card **...** menu | Open session / Edit host / favorite toggle / Delete host |
 | Filter pills **All / Favorites / Other** | Filter the host grid |
 | **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, password + **Save password (encrypted)** for password auth, favorite, theme override) |
 | **Delete host** | Delete confirmation |
-| Search field | Filter hosts live (name, address, user, auth, theme; favorites first) |
 | Sidebar footer **Settings** | Settings dialog: **General** (theme, terminal text size, keep running in tray, Start with Windows, config folder and `secrets.key` path) and **Key commands** (macro rows) |
-| Session tab **Reconnect** / **Close tab** | On a dropped session: reconnect with the same config and PTY size, or close the tab |
-| Session tab **Cancel** while connecting | Abort the connection attempt |
+| Session **Reconnect** / **Close session** | On a dropped session: reconnect with the same config and PTY size, or close the session |
+| Session **Cancel** while connecting | Abort the connection attempt |
 | `Enter` in terminal auth prompt | Submit passphrase / password (masked field; `Esc` cancels) |
 | Mouse wheel in terminal | Scroll back / forward through the 5000-line scrollback |
 | Close the window with **Keep running in tray** on | Hide to the system tray; pick a host or **Quit** from the tray menu |
 
 The desktop app is a single process and single window. The dashboard lists saved hosts; every
-session lives in a tab in the same window with its own Tokio task and PTY on one shared
-runtime. Opening a host adds a tab and starts connecting immediately; tabs keep running and
-processing output while you look at another tab or hide the window to the tray. Tray host
-clicks show the window and open a new tab. The window is created without native decorations
-(`with_decorations(false)`): the title bar and tab strip are painted by egui using the active
+session lives in the same window with its own Tokio task and PTY on one shared
+runtime. Opening a host starts connecting immediately; sessions keep running and
+processing output while you look at another session or hide the window to the tray. Tray host
+clicks show the window and open a new session. The window is created without native decorations
+(`with_decorations(false)`): the title bar and sidebar are painted by egui using the active
 theme, and resize edges send egui `BeginResize` commands. Closing the window sends
 `ViewportCommand::Close`, so the existing close-to-tray interception still runs. Resizing a
-terminal tab resizes the emulator and sends a PTY `window-change` to the server using the
+terminal session resizes the emulator and sends a PTY `window-change` to the server using the
 visible viewport. Key commands and the built-in controls are resolved before keys are
 forwarded to the shell.
 
@@ -466,7 +467,7 @@ returns to the host list, `Q` quits. `Alt+Q` and `Alt+C` work here too.
 
 `zack-app` also accepts `--config-dir <DIR>` and `--config-dir=<DIR>`, plus `--minimized` to
 start hidden in the tray when **Keep running in tray** is enabled (the autostart entry uses
-this). It opens saved hosts in tabs inside the same window; there is no separate terminal
+this). It opens saved hosts as sessions inside the same window; there is no separate terminal
 process mode.
 
 ---
@@ -484,11 +485,14 @@ assets/       README images
 - **Desktop app on `egui`/`eframe`** (`glow` backend): a native GPU-rendered window, no web
   view, no bundled browser. It reuses `zackssh::config`, `zackssh::ssh` and
   `zackssh::term::TerminalEmulator`, so the CLI and the GUI never drift. Every button, icon,
-  card, tab and dialog is painted with vector shapes and the bundled **Inter** font (SIL
-  OFL), so the UI looks the same on every machine and never depends on symbol fonts or emoji.
-- **One window, many tabs:** the app owns a single `Bridge` (one Tokio runtime) and a list of
-  sessions; the active view is either the Hosts dashboard or a session tab. A custom frameless
-  title bar and browser-style tab strip sit above the content, and tray commands open tabs in
+  card, sidebar row and dialog is painted with vector shapes and the bundled **Inter** font
+  (SIL OFL), so the UI looks the same on every machine and never depends on symbol fonts or
+  emoji. The start page draws a bundled mountain wallpaper (`assets/wallpaper.png`, decoded
+  once with the `image` crate) behind a theme-colored scrim.
+- **One window, one sidebar:** the app owns a single `Bridge` (one Tokio runtime) and a list of
+  sessions; the left sidebar shows saved hosts above the running sessions, and the active view
+  is either the Hosts dashboard or a session. A custom frameless
+  title bar sits above the content, and tray commands open sessions in
   the same window. A tray menu and the autostart entry use `tray-icon` 0.24 (with `muda`
   menus) and `winreg` 0.56 directly, so no extra shell process is needed. Both are
   Windows-only dependencies; elsewhere tray mode is disabled and the helpers are no-ops, so
@@ -541,11 +545,12 @@ The workspace covers both crates. The test suite is grouped by the property it p
   against a ratatui `TestBackend`; config bootstrap, round-trips and strict validation;
   macro parsing, xterm key encoding, the `vt100` emulator/renderer and logging.
 - **Usability** — responsive wide/compact geometry at the 88-column boundary, dashboard,
-  sidebar, tab bar, status bar, onboarding, live search, inline editor validation, help
+  sidebar, status bar, onboarding, inline editor validation, help
   overlay and resize handling.
 - **Desktop app** — unit tests for key encoding in the embedded terminal and the shared app
-  icon generator; the GUI, frameless window, tabs, tray and installer are verified by
-  compilation, clippy, a headless release build and manual testing in a real window.
+  icon generator; the GUI, frameless window, sidebar, tray, wallpaper and installer are
+  verified by compilation, clippy, a headless release build and manual testing in a real
+  window.
 - **Security** — auth prompts mask input and never render the secret; a rejected password
   never appears in a prompt or failure message; saved passwords are stored only as
   ChaCha20-Poly1305 ciphertext written by the desktop app (`saved_passwords_are_stored_only_as_ciphertext`),
@@ -597,7 +602,7 @@ regenerates the icon and wizard artwork (`installer\make-icon.ps1`) and invokes 
 - Scrollback is capped at 5000 lines in memory and is not persisted.
 - The log file grows forever; rotate or delete it yourself.
 - Tray mode's tray icon and **Start with Windows** are Windows-only. On macOS and Linux the
-  dashboard and terminal tabs work normally, but tray mode stays off.
+  dashboard and terminal sessions work normally, but tray mode stays off.
 - Saved-password encryption protects against casual inspection of `hosts.toml`, backups and
   synced copies; it is not a hardware-backed vault. Anyone who can read `secrets.key` can
   decrypt saved passwords, and deleting or replacing `secrets.key` makes existing saved

@@ -5616,6 +5616,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "eframe",
+ "image",
  "ratatui",
  "tokio",
  "tracing",

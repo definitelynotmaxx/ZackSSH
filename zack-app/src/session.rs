@@ -40,7 +40,7 @@ pub struct AppSession {
     pub endpoint: String,
     /// The configuration this session was opened with, kept for reconnecting.
     pub config: SessionConfig,
-    /// Per-host theme override captured when the tab was opened.
+    /// Per-host theme override captured when the session was opened.
     pub theme: Option<String>,
     pub handle: SshSession,
     pub emulator: TerminalEmulator,

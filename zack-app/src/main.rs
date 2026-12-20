@@ -4,10 +4,10 @@
 
 //! ZackSSH desktop - a fast, modern SSH client.
 //!
-//! One window with browser-style tabs: the dashboard lists saved hosts and
-//! every SSH session opens as a tab in the same window. The native title bar
-//! is replaced by a frameless, custom-painted title bar that follows the
-//! active theme.
+//! One window with a persistent sidebar: saved hosts sit above the running
+//! sessions, and the Hosts start page shows an embedded mountain wallpaper.
+//! The native title bar is replaced by a frameless, custom-painted title bar
+//! that follows the active theme.
 //!
 //! Release builds use the Windows GUI subsystem, so launching `zack-app.exe`
 //! never opens a console window (and never starts the `zack` CLI).
@@ -19,6 +19,7 @@ mod session;
 mod terminal;
 mod theme;
 mod tray;
+mod wallpaper;
 mod widgets;
 
 use std::path::PathBuf;
@@ -71,7 +72,7 @@ fn resolve_paths(config_dir: Option<PathBuf>) -> ConfigPaths {
     }
 }
 
-/// Run the main window (dashboard with in-window session tabs).
+/// Run the main window (persistent sidebar with hosts above sessions).
 fn run_dashboard(paths: ConfigPaths, minimized: bool) -> eframe::Result {
     let _ = paths.ensure_dirs();
     let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
