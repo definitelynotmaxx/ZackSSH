@@ -22,7 +22,7 @@
 <br>
 <br>
 
-<img src="assets/screenshot-dashboard.png" alt="ZackSSH desktop app: sidebar, host cards and status bar in the Zack Dark theme" width="100%">
+<img src="assets/screenshot-dashboard.png" alt="ZackSSH desktop app: the sidebar lists demo hosts, the Hosts dashboard shows host cards with Agent/Key file/Password badges, and the status bar reads 14 hosts" width="100%">
 
 </div>
 
