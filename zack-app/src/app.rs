@@ -19,14 +19,16 @@ use eframe::egui::{
     PointerButton, Pos2, Rect, ResizeDirection, Response, RichText, ScrollArea, Sense, Stroke,
     StrokeKind, Ui, UiBuilder, Vec2,
 };
+use uuid::Uuid;
 use zackssh::config::{
-    AuthConfig, ConfigPaths, Host, HostStore, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE,
-    MacroActionConfig, MacroConfig, MacrosFile, Settings, Theme, ThemeStore, load_macros_file,
-    write_atomic,
+    AuthConfig, ConfigPaths, Host, HostStore, KeyStore, MAX_TERMINAL_FONT_SIZE,
+    MIN_TERMINAL_FONT_SIZE, MacroActionConfig, MacroConfig, MacrosFile, Settings, Theme,
+    ThemeStore, load_macros_file, write_atomic,
 };
 use zackssh::macros::{KeyChord, MacroEngine};
 use zackssh::secrets::SecretStore;
 use zackssh::ssh::{AuthPromptKind, SessionConfig};
+use zackssh::zackkey::{self, ExportSelection, ImportOptions};
 
 use crate::session::{AppSession, Bridge, SessionState};
 use crate::terminal;
@@ -61,6 +63,7 @@ pub struct DashboardInit {
     pub paths: ConfigPaths,
     pub settings: Settings,
     pub hosts: Result<HostStore, String>,
+    pub keys: Result<KeyStore, String>,
 }
 
 /// Which hosts the dashboard grid shows.
@@ -120,6 +123,7 @@ enum AuthKind {
 /// The host editor's working copy.
 struct EditorState {
     original: Option<String>,
+    id: Uuid,
     name: String,
     address: String,
     port: String,
@@ -131,6 +135,9 @@ struct EditorState {
     favorite: bool,
     theme: Option<String>,
     icon: String,
+    password_id: Option<Uuid>,
+    key_id: Option<Uuid>,
+    jump_host_id: Option<Uuid>,
     error: Option<String>,
 }
 
@@ -138,6 +145,7 @@ impl EditorState {
     fn new_host() -> Self {
         Self {
             original: None,
+            id: Uuid::new_v4(),
             name: String::new(),
             address: String::new(),
             port: "22".to_owned(),
@@ -149,6 +157,9 @@ impl EditorState {
             favorite: false,
             theme: None,
             icon: String::new(),
+            password_id: None,
+            key_id: None,
+            jump_host_id: None,
             error: None,
         }
     }
@@ -187,6 +198,7 @@ impl EditorState {
         }
         Self {
             original: Some(host.name.clone()),
+            id: host.id,
             name: host.name.clone(),
             address: host.address.clone(),
             port: host.port.to_string(),
@@ -198,6 +210,9 @@ impl EditorState {
             favorite: host.favorite,
             theme: host.theme.clone(),
             icon: host.icon.clone().unwrap_or_default(),
+            password_id: host.password_id,
+            key_id: host.key_id,
+            jump_host_id: host.jump_host_id,
             error,
         }
     }
@@ -208,6 +223,7 @@ impl EditorState {
 enum SettingsTab {
     General,
     KeyCommands,
+    Keychain,
 }
 
 /// Editable row of the key commands tab.
@@ -279,6 +295,45 @@ struct SettingsDraft {
     autostart: bool,
     macros: Vec<MacroRow>,
     error: Option<String>,
+    /// Keychain export: include managed keys.
+    kc_export_keys: bool,
+    /// Keychain export: include hosts.
+    kc_export_hosts: bool,
+    /// Keychain export: include saved passwords.
+    kc_export_passwords: bool,
+    /// Keychain export: include application settings.
+    kc_export_settings: bool,
+    /// Vault password used when exporting.
+    kc_password: String,
+    /// Vault password entered for the next import.
+    kc_import_password: String,
+    /// Apply the file's settings during import.
+    kc_import_apply_settings: bool,
+    /// Last keychain status message and whether it was an error.
+    kc_status: Option<(String, bool)>,
+}
+
+impl SettingsDraft {
+    /// Fresh keychain section defaults.
+    fn keychain_defaults() -> Self {
+        Self {
+            tab: SettingsTab::General,
+            theme: String::new(),
+            font_size: 0.0,
+            tray_mode: false,
+            autostart: false,
+            macros: Vec::new(),
+            error: None,
+            kc_export_keys: true,
+            kc_export_hosts: true,
+            kc_export_passwords: true,
+            kc_export_settings: false,
+            kc_password: String::new(),
+            kc_import_password: String::new(),
+            kc_import_apply_settings: false,
+            kc_status: None,
+        }
+    }
 }
 
 /// The application state.
@@ -298,6 +353,7 @@ pub struct ZackApp {
     next_id: u64,
     macros: MacroEngine,
     secrets: Option<SecretStore>,
+    keys: KeyStore,
     wallpaper: Option<egui::TextureHandle>,
     icons: crate::hosticon::HostIcons,
 
@@ -326,7 +382,7 @@ pub struct ZackApp {
 impl ZackApp {
     /// Build the app from state preloaded by the entry point.
     pub fn new(cc: &eframe::CreationContext<'_>, init: DashboardInit) -> anyhow::Result<Self> {
-        let DashboardInit { paths, settings, hosts } = init;
+        let DashboardInit { paths, settings, hosts, keys } = init;
         let themes = ThemeStore::load(&paths.themes_dir());
         let theme = themes.resolve(Some(&settings.theme)).clone();
         theme::install_fonts(&cc.egui_ctx);
@@ -354,6 +410,12 @@ impl ZackApp {
                 None
             }
         };
+
+        let mut key_store = KeyStore::default();
+        match keys {
+            Ok(store) => key_store = store,
+            Err(err) => startup_errors.push(format!("Could not load keys: {err}")),
+        }
 
         let macros = match load_macros_file(&paths.macros_file()) {
             Ok(file) => match MacroEngine::from_file(&file) {
@@ -384,6 +446,7 @@ impl ZackApp {
             next_id: 1,
             macros,
             secrets,
+            keys: key_store,
             wallpaper,
             icons: crate::hosticon::HostIcons::new(icons_dir),
             filter: HostFilter::All,
@@ -662,6 +725,7 @@ impl ZackApp {
             autostart: self.settings.autostart && tray::SUPPORTED,
             macros,
             error,
+            ..SettingsDraft::keychain_defaults()
         });
     }
 
@@ -761,6 +825,106 @@ impl ZackApp {
         self.toast("Settings saved", ToastKind::Success);
     }
 
+    // -- keychain ---------------------------------------------------------
+
+    /// Export the selected categories to a `.zackkey` file chosen by the user.
+    /// Returns a `(message, is_error)` pair for the status line.
+    fn keychain_export(&mut self, draft: &SettingsDraft) -> (String, bool) {
+        let selection = ExportSelection {
+            keys: draft.kc_export_keys,
+            hosts: draft.kc_export_hosts,
+            passwords: draft.kc_export_passwords,
+            settings: draft.kc_export_settings,
+        };
+        if !selection.any() {
+            return ("Select at least one category to export.".to_owned(), true);
+        }
+        let Some(secrets) = self.secrets.as_ref() else {
+            return ("Encrypted password storage is unavailable.".to_owned(), true);
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Export keychain")
+            .set_file_name("zackssh-keychain.zackkey")
+            .add_filter("ZackSSH keychain", &["zackkey"])
+            .save_file()
+        else {
+            return ("Export cancelled.".to_owned(), false);
+        };
+        let payload = match zackkey::build_payload(
+            self.hosts.hosts(),
+            &self.keys,
+            secrets,
+            &self.paths.keys_dir(),
+            Some(&self.settings),
+            selection,
+        ) {
+            Ok(payload) => payload,
+            Err(err) => return (format!("Export failed: {err}"), true),
+        };
+        match zackkey::write_zackkey_file(&path, &draft.kc_password, &payload) {
+            Ok(()) => (
+                format!(
+                    "Exported {} host(s), {} key(s) and {} password(s) to {}.",
+                    payload.hosts.len(),
+                    payload.keys.len(),
+                    payload.passwords.len(),
+                    path.display()
+                ),
+                false,
+            ),
+            Err(err) => (format!("Export failed: {err}"), true),
+        }
+    }
+
+    /// Merge a `.zackkey` file chosen by the user into the local stores.
+    fn keychain_import(&mut self, draft: &SettingsDraft) -> (String, bool) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Import keychain")
+            .add_filter("ZackSSH keychain", &["zackkey"])
+            .pick_file()
+        else {
+            return ("Import cancelled.".to_owned(), false);
+        };
+        let Some(secrets) = self.secrets.as_ref() else {
+            return ("Encrypted password storage is unavailable.".to_owned(), true);
+        };
+        let keys_dir = self.paths.keys_dir();
+        let options = ImportOptions { apply_settings: draft.kc_import_apply_settings };
+        let context = zackkey::ImportContext {
+            keys_dir: &keys_dir,
+            secrets,
+            settings: Some(&mut self.settings),
+            options,
+        };
+        let summary = zackkey::import_zackkey_file(
+            &path,
+            &draft.kc_import_password,
+            &mut self.hosts,
+            &mut self.keys,
+            context,
+        );
+        let summary = match summary {
+            Ok(summary) => summary,
+            Err(err) => return (format!("Import failed: {err}"), true),
+        };
+        if let Err(err) = self.hosts.save(&self.paths.hosts_file()) {
+            return (format!("Imported but could not save hosts: {err}"), true);
+        }
+        if let Err(err) = self.keys.save(&self.paths.keys_file()) {
+            return (format!("Imported but could not save keys: {err}"), true);
+        }
+        if summary.settings_applied {
+            if let Err(err) = self.settings.save(&self.paths.settings_file()) {
+                return (format!("Imported but could not save settings: {err}"), true);
+            }
+            let theme = self.themes.resolve(Some(&self.settings.theme)).clone();
+            self.theme = theme;
+            self.palette = theme::install(&self.ctx, &self.theme);
+        }
+        self.tray_dirty = true;
+        (summary.describe(), false)
+    }
+
     // -- persistence ------------------------------------------------------
 
     fn persist_hosts(&mut self) {
@@ -796,7 +960,10 @@ impl ZackApp {
         } else {
             None
         };
+        let password_id =
+            password_enc.as_ref().map(|_| editor.password_id.unwrap_or_else(Uuid::new_v4));
         let host = Host {
+            id: editor.id,
             name: editor.name.trim().to_owned(),
             address: editor.address.trim().to_owned(),
             port,
@@ -809,6 +976,9 @@ impl ZackApp {
                 if value.is_empty() { None } else { Some(value.to_owned()) }
             },
             password_enc,
+            password_id,
+            key_id: editor.key_id,
+            jump_host_id: editor.jump_host_id,
         };
         host.validate()?;
         match &editor.original {
@@ -2015,9 +2185,14 @@ impl ZackApp {
         let autostart_supported = crate::autostart::SUPPORTED;
         let config_dir = self.paths.dir().display().to_string();
         let key_path = self.paths.secrets_key_file().display().to_string();
+        let host_count = self.hosts.len();
+        let key_count = self.keys.len();
+        let secrets_available = self.secrets.is_some();
         let mut save = false;
         let mut cancel = false;
         let mut chosen_theme = None;
+        let mut export_requested = false;
+        let mut import_requested = false;
         let max_scroll = (ctx.content_rect().height() - 240.0).clamp(180.0, 430.0);
 
         let response = egui::Modal::new(Id::unique("zack-settings"))
@@ -2034,7 +2209,7 @@ impl ZackApp {
                 );
                 ui.add_space(4.0);
                 ui.allocate_ui_with_layout(
-                    Vec2::new(300.0, 36.0),
+                    Vec2::new(440.0, 36.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         widgets::segmented(
@@ -2043,6 +2218,7 @@ impl ZackApp {
                             &[
                                 (SettingsTab::General, "General"),
                                 (SettingsTab::KeyCommands, "Key commands"),
+                                (SettingsTab::Keychain, "Keychain"),
                             ],
                             &palette,
                         );
@@ -2345,6 +2521,168 @@ impl ZackApp {
                                     draft.macros.push(row);
                                 }
                             }
+                            SettingsTab::Keychain => {
+                                widgets::section_label(ui, "EXPORT KEYCHAIN", &palette);
+                                Frame::NONE
+                                    .fill(palette.bg)
+                                    .stroke(Stroke::new(1.0, palette.border))
+                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
+                                    .inner_margin(Margin::same(14))
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(
+                                                    "Write saved data to a single .zackkey file protected by one password. The password is never stored.",
+                                                )
+                                                .font(theme::regular(11.5))
+                                                .color(palette.dim),
+                                            )
+                                            .wrap(),
+                                        );
+                                        ui.checkbox(
+                                            &mut draft.kc_export_keys,
+                                            RichText::new(format!("Keys ({key_count})"))
+                                                .font(theme::regular(12.5))
+                                                .color(palette.fg),
+                                        );
+                                        ui.checkbox(
+                                            &mut draft.kc_export_hosts,
+                                            RichText::new(format!("Hosts ({host_count})"))
+                                                .font(theme::regular(12.5))
+                                                .color(palette.fg),
+                                        );
+                                        ui.checkbox(
+                                            &mut draft.kc_export_passwords,
+                                            RichText::new("Saved passwords")
+                                                .font(theme::regular(12.5))
+                                                .color(palette.fg),
+                                        );
+                                        ui.checkbox(
+                                            &mut draft.kc_export_settings,
+                                            RichText::new("Application settings")
+                                                .font(theme::regular(12.5))
+                                                .color(palette.fg),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new("Vault password")
+                                                .font(theme::medium(11.5))
+                                                .color(palette.dim),
+                                        );
+                                        widgets::password_edit(
+                                            ui,
+                                            &mut draft.kc_password,
+                                            "At least 8 characters",
+                                            &palette,
+                                        );
+                                        let (score, label) = password_strength(&draft.kc_password);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width().min(260.0), 6.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            CornerRadius::same(3),
+                                            palette.border,
+                                        );
+                                        let mut filled = rect;
+                                        filled.set_width(rect.width() * score);
+                                        ui.painter().rect_filled(
+                                            filled,
+                                            CornerRadius::same(3),
+                                            strength_color(score, &palette),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("Strength: {label}"))
+                                                .font(theme::regular(11.0))
+                                                .color(palette.dim),
+                                        );
+                                        if !secrets_available {
+                                            ui.label(
+                                                RichText::new(
+                                                    "Encrypted password storage is unavailable, so passwords cannot be exported.",
+                                                )
+                                                .font(theme::regular(11.0))
+                                                .color(palette.warning),
+                                            );
+                                        }
+                                        ui.add_space(2.0);
+                                        if widgets::button_with_icon(
+                                            ui,
+                                            "Export to file…",
+                                            Icon::Plus,
+                                            ButtonStyle::Secondary,
+                                            &palette,
+                                        )
+                                        .clicked()
+                                        {
+                                            export_requested = true;
+                                        }
+                                    });
+                                ui.add_space(12.0);
+                                widgets::section_label(ui, "IMPORT KEYCHAIN", &palette);
+                                Frame::NONE
+                                    .fill(palette.bg)
+                                    .stroke(Stroke::new(1.0, palette.border))
+                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
+                                    .inner_margin(Margin::same(14))
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(
+                                                    "Merge a .zackkey file into this installation. Existing entries are never overwritten; colliding host names get an -imp suffix.",
+                                                )
+                                                .font(theme::regular(11.5))
+                                                .color(palette.dim),
+                                            )
+                                            .wrap(),
+                                        );
+                                        ui.label(
+                                            RichText::new("Vault password")
+                                                .font(theme::medium(11.5))
+                                                .color(palette.dim),
+                                        );
+                                        widgets::password_edit(
+                                            ui,
+                                            &mut draft.kc_import_password,
+                                            "Password of the .zackkey file",
+                                            &palette,
+                                        );
+                                        ui.checkbox(
+                                            &mut draft.kc_import_apply_settings,
+                                            RichText::new("Apply the file's application settings")
+                                                .font(theme::regular(12.5))
+                                                .color(palette.fg),
+                                        );
+                                        ui.add_space(2.0);
+                                        if widgets::button_with_icon(
+                                            ui,
+                                            "Import from file…",
+                                            Icon::Plus,
+                                            ButtonStyle::Secondary,
+                                            &palette,
+                                        )
+                                        .clicked()
+                                        {
+                                            import_requested = true;
+                                        }
+                                    });
+                                if let Some((message, is_error)) = &draft.kc_status {
+                                    ui.add_space(8.0);
+                                    let color =
+                                        if *is_error { palette.error } else { palette.success };
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(message)
+                                                .font(theme::regular(12.0))
+                                                .color(color),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                            }
                         }
                     });
 
@@ -2380,6 +2718,12 @@ impl ZackApp {
         if let Some(id) = chosen_theme {
             draft.theme = id.clone();
             self.preview_theme(&id);
+        }
+        if export_requested {
+            draft.kc_status = Some(self.keychain_export(&draft));
+        }
+        if import_requested {
+            draft.kc_status = Some(self.keychain_import(&draft));
         }
         let closed = response.should_close();
         if save {
@@ -2871,6 +3215,48 @@ fn theme_name(options: &[(String, String)], id: &str) -> String {
         .find(|(option_id, _)| option_id == id)
         .map(|(_, name)| name.clone())
         .unwrap_or_else(|| id.to_owned())
+}
+
+/// Estimate a vault password's strength as a `0.0..=1.0` score plus a label.
+/// This is a lightweight heuristic (length plus character-class variety), not a
+/// dictionary check; it only guides the user.
+fn password_strength(password: &str) -> (f32, &'static str) {
+    let len = password.chars().count();
+    if len == 0 {
+        return (0.0, "Enter a password");
+    }
+    let mut classes = 0;
+    if password.chars().any(|c| c.is_ascii_lowercase()) {
+        classes += 1;
+    }
+    if password.chars().any(|c| c.is_ascii_uppercase()) {
+        classes += 1;
+    }
+    if password.chars().any(|c| c.is_ascii_digit()) {
+        classes += 1;
+    }
+    if password.chars().any(|c| !c.is_ascii_alphanumeric()) {
+        classes += 1;
+    }
+    let len_score = (len as f32 / 20.0).min(1.0);
+    let class_score = classes as f32 / 4.0;
+    let score = (len_score * 0.6 + class_score * 0.4).clamp(0.0, 1.0);
+    let label = match score {
+        s if s < 0.4 => "Weak",
+        s if s < 0.7 => "Fair",
+        s if s < 0.9 => "Good",
+        _ => "Strong",
+    };
+    (score, label)
+}
+
+/// Color for a password-strength score.
+fn strength_color(score: f32, palette: &Palette) -> Color32 {
+    match score {
+        s if s < 0.4 => palette.error,
+        s if s < 0.7 => palette.warning,
+        _ => palette.success,
+    }
 }
 
 /// One row of the settings dialog: text on the left, controls on the right.

@@ -363,20 +363,12 @@ fn fetch_favicon(domain: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zackssh::config::{AuthConfig, Host};
+    use zackssh::config::Host;
 
     fn host_with_icon(address: &str, icon: Option<&str>) -> Host {
-        Host {
-            name: "test".to_owned(),
-            address: address.to_owned(),
-            port: 22,
-            user: "root".to_owned(),
-            auth: AuthConfig::Agent,
-            theme: None,
-            favorite: false,
-            icon: icon.map(str::to_owned),
-            password_enc: None,
-        }
+        let mut host = Host::adhoc("test".to_owned(), address.to_owned(), 22, "root".to_owned());
+        host.icon = icon.map(str::to_owned);
+        host
     }
 
     #[test]

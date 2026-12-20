@@ -14,7 +14,9 @@
 //! | `logs/` | log files |
 
 pub mod hosts;
+pub mod keys;
 pub mod macros;
+pub mod migrate;
 pub mod theme;
 
 use std::fs;
@@ -25,7 +27,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use hosts::{AuthConfig, Host, HostStore};
+pub use keys::{Key, KeyStore, KeysFile};
 pub use macros::{DEFAULT_MACROS_TOML, MacroActionConfig, MacroConfig, MacrosFile};
+pub use migrate::{MigrationReport, migrate_dir};
 pub use theme::{DEFAULT_THEME_ID, Theme, ThemeStore, UiTheme};
 
 /// Environment variable that overrides the configuration directory. Useful
@@ -91,6 +95,15 @@ impl ConfigPaths {
         self.dir.join("hosts.toml")
     }
 
+    pub fn keys_file(&self) -> PathBuf {
+        self.dir.join("keys.toml")
+    }
+
+    /// Directory holding managed private key files.
+    pub fn keys_dir(&self) -> PathBuf {
+        self.dir.join("keys")
+    }
+
     pub fn macros_file(&self) -> PathBuf {
         self.dir.join("macros.toml")
     }
@@ -114,7 +127,7 @@ impl ConfigPaths {
 
     /// Create the configuration and themes directories if needed.
     pub fn ensure_dirs(&self) -> Result<(), ConfigError> {
-        for dir in [self.dir.clone(), self.themes_dir()] {
+        for dir in [self.dir.clone(), self.themes_dir(), self.keys_dir()] {
             fs::create_dir_all(&dir).map_err(|source| ConfigError::Io { path: dir, source })?;
         }
         Ok(())
@@ -135,6 +148,12 @@ impl ConfigPaths {
         if !hosts_file.exists() {
             let header = "# ZackSSH hosts — managed by `zack` and safe to edit by hand.\n";
             write_atomic(&hosts_file, header)?;
+        }
+
+        let keys_file = self.keys_file();
+        if !keys_file.exists() {
+            let header = "# ZackSSH keys — managed by the desktop app and safe to edit by hand.\n";
+            write_atomic(&keys_file, header)?;
         }
 
         let settings_file = self.settings_file();

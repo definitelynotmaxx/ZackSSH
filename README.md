@@ -54,6 +54,9 @@
   passwords are tried before prompting.
 - **Real SSH-2 with a clean auth chain.** `ssh-agent` → key file (Ed25519, ECDSA, RSA;
   encrypted keys prompt for the passphrase in the UI) → password prompt.
+- **Portable keychain.** Export hosts, keys and passwords to a single `.zackkey` file protected
+  by Argon2id + XChaCha20-Poly1305, and merge it into another install additively (nothing is
+  overwritten). See [Keychain export/import](#keychain-exportimport-zackkey).
 - **A full terminal, not a text box.** 16/256/truecolor, bold, underline, reverse, cursor
   movement, alt screen, scroll regions, 5000-line scrollback, PTY resize on window resize.
 - **Themes as plain TOML.** Three built-ins (`zack-dark`, `dracula`, `solarized-dark`), your
@@ -240,22 +243,31 @@ Everything lives in one directory:
 | File | Purpose |
 |---|---|
 | `hosts.toml` | Saved hosts (managed by the UI, safe to edit by hand) |
+| `keys.toml` | Managed SSH keys imported into `keys/` |
+| `keys/` | Private key files imported by the desktop app |
 | `macros.toml` | Hotkey macro definitions |
 | `config.toml` | Global settings |
 | `themes/*.toml` | Custom themes, one file per theme |
 | `secrets.key` | Random encryption key for saved passwords (owner-only on Unix) |
+| `icons/` | Cached website favicons for host avatars |
 | `logs/zackssh.log` | Diagnostic log (append-only, file only) |
 
 All TOML files are parsed strictly (`deny_unknown_fields`): a typo fails loudly with the file
-path in the message. A broken `hosts.toml`, `macros.toml` or `config.toml` stops startup; a
-broken custom theme is skipped with a warning and never blocks startup. Writes are atomic
-(temp file + rename).
+path in the message. A broken `hosts.toml`, `keys.toml`, `macros.toml` or `config.toml` stops
+startup; a broken custom theme is skipped with a warning and never blocks startup. Writes are
+atomic (temp file + rename).
+
+Every host and key carries a stable `id` (UUIDv4). On the first start after an update, entries
+that predate ids get one automatically and the file is rewritten once; afterwards identities are
+matched by `id`, never by name or path. This is what makes the additive keychain merge below
+possible.
 
 ### `hosts.toml`
 
 ```toml
 # ZackSSH hosts - managed by `zack` and safe to edit by hand.
 [[host]]
+id = "6f1c…"                 # stable UUIDv4, assigned automatically
 name = "prod-web-1"
 address = "203.0.113.10"
 port = 22                  # optional, defaults to 22
@@ -265,6 +277,8 @@ theme = "dracula"          # optional per-host theme override
 favorite = true            # optional, sorted first and shown with a star
 icon = "linux"             # optional avatar: auto (default), a built-in kind, or an image path
 password_enc = "v1:..."    # optional, written by the desktop app (encrypted with secrets.key)
+password_id = "9a2b…"      # optional stable id of the saved password
+key_id = "1c2d…"           # optional reference to a managed key in keys.toml
 ```
 
 - `name` must be unique (case-insensitively) and non-empty.
@@ -290,6 +304,26 @@ password_enc = "v1:..."    # optional, written by the desktop app (encrypted wit
   `password_enc` when editing a host but cannot create or read it; any tool that can read
   `secrets.key` can decrypt saved passwords, so protect your config folder and use full-disk
   encryption for strong protection at rest.
+
+### `keys.toml`
+
+SSH keys that the desktop app has imported are recorded here and their private key files are
+copied into `keys/` next to the configuration.
+
+```toml
+# ZackSSH keys - managed by the desktop app and safe to edit by hand.
+[[key]]
+id = "1c2d…"                # stable UUIDv4
+name = "work-ed25519"
+key_type = "ed25519"        # informational; defaults to "ssh"
+comment = "work laptop"     # optional
+file = "work-ed25519"       # plain file name inside keys/
+created_at = "2026-01-01T00:00:00Z"
+```
+
+A host with `{ type = "key", path = "…" }` may additionally set `key_id` to point at a managed
+key; when it does, the keychain export bundles that key's raw bytes so the host can be restored
+elsewhere.
 
 ### `macros.toml`
 
@@ -368,6 +402,79 @@ Logs go to file only, never to stdout/stderr (which would corrupt the TUI):
 - A panic hook restores the terminal (raw mode off, leave alternate screen, show cursor)
   before logging and running the previous hook.
 - If logging cannot be initialised, `zack` prints a warning and keeps running.
+
+---
+
+## Keychain export/import (`.zackkey`)
+
+ZackSSH can move saved data between machines as a single encrypted file with the extension
+`.zackkey`. Everything the file contains is protected by one password you choose; that password
+is never stored and never logged. Keys, hosts and passwords are matched by their stable `id`, so
+an import **adds** new entries and never overwrites what is already there.
+
+### File format
+
+```
+offset  size  field
+0       4     magic bytes "ZACK"
+4       1     format_version
+5       4     Argon2id memory_cost (KiB, little endian)
+9       4     Argon2id time_cost   (little endian)
+13      4     Argon2id parallelism (little endian)
+17      16    Argon2id salt
+33      24    XChaCha20-Poly1305 nonce
+57      ..    AEAD ciphertext = CBOR payload + 16-byte Poly1305 tag
+```
+
+- **KDF:** Argon2id (version 0x13) with 64 MiB memory, 3 iterations and parallelism 4 by default.
+  The exact parameters are stored in the header, so they can be raised later without breaking
+  older files.
+- **Encryption:** XChaCha20-Poly1305 with a fresh random 24-byte nonce and 16-byte salt on every
+  export. The payload is CBOR (no compression) and is only parsed after the authentication tag
+  has been verified.
+- The magic bytes are checked *before* a password is ever requested, so opening the wrong file
+  gives a clear "not a ZackSSH keychain file" error.
+- A `canary` string (`ZACKKEY-OK`) inside the payload is verified after decryption, so a wrong
+  password is reported cleanly instead of surfacing as a parse error. A tampered file fails the
+  Poly1305 check and is rejected without any partial import.
+- A file written by a newer `format_version` is refused with "please update ZackSSH".
+
+### Exporting
+
+Desktop app: **Settings → Keychain**. Pick the categories (keys, hosts, saved passwords), tick
+**Application settings** if you want them included (off by default), type a vault password (a
+strength hint is shown; at least 8 characters are required) and choose **Export to file…**.
+
+CLI:
+
+```sh
+zack --export-keychain backup.zackkey --keychain-keys --keychain-hosts --keychain-passwords
+```
+
+Passwords are decrypted with the local `secrets.key` and embedded as plaintext inside the
+encrypted envelope; key files are read from `keys/` and embedded byte-for-byte.
+
+### Importing
+
+Desktop app: **Settings → Keychain**, type the file's password, optionally tick **Apply the
+file's application settings**, then **Import from file…**.
+
+CLI:
+
+```sh
+zack --import-keychain backup.zackkey
+```
+
+The merge is strictly additive:
+
+- Entries whose `id` already exists locally are skipped and left untouched.
+- New key files are written into `keys/` under collision-free names.
+- A host whose alias collides with a *different* local host is renamed `alias-imp`, then
+  `alias-imp2`, `alias-imp3`, … instead of clobbering anything.
+- Imported passwords are re-encrypted with the local `secrets.key`.
+- Application settings are applied only if they are present *and* the user confirms.
+
+Afterwards a summary like `12 host(s) imported, 3 skipped (already present); …` is shown.
 
 ---
 
@@ -474,6 +581,15 @@ returns to the host list, `Q` quits. `Alt+Q` and `Alt+C` work here too.
 | `--user <USER>` | Overrides `user@` in `HOST` and the saved host's user |
 | `--config-dir <DIR>` | Configuration directory (overrides `ZACKSSH_CONFIG_DIR`) |
 | `--list` | Print saved hosts (`*` marks favorites; tab-separated: marker, name, `user@address:port`, auth label, `theme=<id or ->`) and exit |
+| `--export-keychain <FILE>` | Write an encrypted `.zackkey` file and exit (see below) |
+| `--import-keychain <FILE>` | Merge an encrypted `.zackkey` file additively and exit |
+| `--keychain-keys` / `--keychain-hosts` / `--keychain-passwords` | Limit an export to the given categories (default: keys + hosts + passwords) |
+| `--keychain-settings` | Include application settings in an export (off by default) |
+| `--keychain-apply-settings` | On import, also apply the file's application settings |
+
+The keychain commands read the vault password from `ZACKSSH_VAULT_PASSWORD` when it is set, and
+otherwise prompt on stderr and read one line from stdin. The password is never written to disk or
+logged.
 
 `zack-app` also accepts `--config-dir <DIR>` and `--config-dir=<DIR>`, plus `--minimized` to
 start hidden in the tray when **Keep running in tray** is enabled (the autostart entry uses

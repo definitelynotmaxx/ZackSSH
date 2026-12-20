@@ -22,6 +22,7 @@ minreq = { version = "2", default-features = false, features = ["https-rustls"] 
 rfd = "0.15"
 tracing = "0.1"
 vt100 = "0.18"
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.24.2", default-features = false }

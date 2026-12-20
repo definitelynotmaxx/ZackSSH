@@ -5,7 +5,7 @@
 //! terminal setup and the top-level event loop.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
@@ -18,10 +18,14 @@ use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
 use zackssh::app::{App, AppData};
-use zackssh::config::{ConfigPaths, Host, HostStore, Settings, ThemeStore, load_macros_file};
+use zackssh::config::{
+    ConfigPaths, Host, HostStore, KeyStore, Settings, ThemeStore, load_macros_file,
+};
 use zackssh::logging;
 use zackssh::macros::MacroEngine;
+use zackssh::secrets::SecretStore;
 use zackssh::ssh::SshEvent;
+use zackssh::zackkey::{self, ExportSelection, ImportOptions};
 
 /// How often the input thread checks whether the UI has gone away.
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -55,6 +59,58 @@ struct Cli {
     /// List saved hosts and exit
     #[arg(long)]
     list: bool,
+
+    /// Export the keychain to an encrypted .zackkey file and exit
+    #[arg(long, value_name = "FILE")]
+    export_keychain: Option<PathBuf>,
+
+    /// Import an encrypted .zackkey file additively and exit
+    #[arg(long, value_name = "FILE")]
+    import_keychain: Option<PathBuf>,
+
+    /// With --export-keychain: include managed keys
+    #[arg(long)]
+    keychain_keys: bool,
+
+    /// With --export-keychain: include hosts
+    #[arg(long)]
+    keychain_hosts: bool,
+
+    /// With --export-keychain: include saved passwords
+    #[arg(long)]
+    keychain_passwords: bool,
+
+    /// With --export-keychain: include application settings
+    #[arg(long)]
+    keychain_settings: bool,
+
+    /// With --import-keychain: also apply the file's application settings
+    #[arg(long)]
+    keychain_apply_settings: bool,
+}
+
+impl Cli {
+    /// Which categories to include in a keychain export.
+    fn keychain_selection(&self) -> zackssh::zackkey::ExportSelection {
+        let any = self.keychain_keys
+            || self.keychain_hosts
+            || self.keychain_passwords
+            || self.keychain_settings;
+        if !any {
+            return zackssh::zackkey::ExportSelection {
+                keys: true,
+                hosts: true,
+                passwords: true,
+                settings: false,
+            };
+        }
+        zackssh::zackkey::ExportSelection {
+            keys: self.keychain_keys,
+            hosts: self.keychain_hosts,
+            passwords: self.keychain_passwords,
+            settings: self.keychain_settings,
+        }
+    }
 }
 
 #[tokio::main]
@@ -68,14 +124,19 @@ async fn main() {
 async fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
-    let paths = resolve_config_paths(cli.config_dir)?;
+    let paths = resolve_config_paths(cli.config_dir.clone())?;
     let config_dir = paths.dir().display().to_string();
     paths
         .bootstrap()
         .with_context(|| format!("could not initialise configuration in {config_dir}"))?;
 
+    // Give any legacy entries a stable id before anything else reads them.
+    if let Err(err) = zackssh::config::migrate_dir(&paths) {
+        eprintln!("zack: warning: could not migrate configuration: {err}");
+    }
+
     let hosts_path = paths.hosts_file();
-    let hosts = HostStore::load(&hosts_path)
+    let mut hosts = HostStore::load(&hosts_path)
         .with_context(|| format!("could not load saved hosts from {}", hosts_path.display()))?;
 
     let macros_path = paths.macros_file();
@@ -85,11 +146,19 @@ async fn run() -> anyhow::Result<()> {
         .with_context(|| format!("invalid macros in {}", macros_path.display()))?;
 
     let settings_path = paths.settings_file();
-    let settings = Settings::load(&settings_path)
+    let mut settings = Settings::load(&settings_path)
         .with_context(|| format!("could not load settings from {}", settings_path.display()))?;
 
     let themes = ThemeStore::load(&paths.themes_dir());
     let theme_warnings: Vec<String> = themes.warnings().to_vec();
+
+    // Keychain export/import run headless and exit before the TUI starts.
+    if let Some(file) = cli.export_keychain.clone() {
+        return export_keychain(&paths, &hosts, &settings, &cli, &file);
+    }
+    if let Some(file) = cli.import_keychain.clone() {
+        return import_keychain(&paths, &mut hosts, &mut settings, &cli, &file);
+    }
 
     // `--list` prints the saved hosts and exits without starting the TUI.
     if cli.list {
@@ -201,6 +270,98 @@ fn write_hosts(out: &mut impl Write, hosts: &HostStore) -> io::Result<()> {
             host.auth.label()
         )?;
     }
+    Ok(())
+}
+
+// ----- keychain export/import ---------------------------------------------
+
+/// Read the vault password from `ZACKSSH_VAULT_PASSWORD`, falling back to a
+/// prompt on stderr and a line from stdin.
+fn read_vault_password(prompt: &str) -> anyhow::Result<String> {
+    if let Ok(value) = std::env::var("ZACKSSH_VAULT_PASSWORD")
+        && !value.is_empty()
+    {
+        return Ok(value);
+    }
+    let mut stderr = io::stderr();
+    write!(stderr, "{prompt}")?;
+    stderr.flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).context("could not read the vault password")?;
+    let password = line.trim_end_matches(['\r', '\n']).to_owned();
+    if password.is_empty() {
+        bail!("the vault password must not be empty");
+    }
+    Ok(password)
+}
+
+/// Export the keychain to a `.zackkey` file.
+fn export_keychain(
+    paths: &ConfigPaths,
+    hosts: &HostStore,
+    settings: &Settings,
+    cli: &Cli,
+    file: &Path,
+) -> anyhow::Result<()> {
+    let secrets = SecretStore::load_or_create(&paths.secrets_key_file())
+        .context("could not open encrypted password storage")?;
+    let keys = KeyStore::load(&paths.keys_file())
+        .with_context(|| format!("could not load keys from {}", paths.keys_file().display()))?;
+    let selection: ExportSelection = cli.keychain_selection();
+    if !selection.any() {
+        bail!("select at least one category to export");
+    }
+    let password = read_vault_password("Vault password: ")?;
+    let payload = zackkey::build_payload(
+        hosts.hosts(),
+        &keys,
+        &secrets,
+        &paths.keys_dir(),
+        Some(settings),
+        selection,
+    )
+    .map_err(|err| anyhow!("could not build the keychain: {err}"))?;
+    zackkey::write_zackkey_file(file, &password, &payload)
+        .map_err(|err| anyhow!("could not write {}: {err}", file.display()))?;
+    println!(
+        "Exported {} host(s), {} key(s) and {} password(s) to {}",
+        payload.hosts.len(),
+        payload.keys.len(),
+        payload.passwords.len(),
+        file.display()
+    );
+    Ok(())
+}
+
+/// Import a `.zackkey` file additively.
+fn import_keychain(
+    paths: &ConfigPaths,
+    hosts: &mut HostStore,
+    settings: &mut Settings,
+    cli: &Cli,
+    file: &Path,
+) -> anyhow::Result<()> {
+    let secrets = SecretStore::load_or_create(&paths.secrets_key_file())
+        .context("could not open encrypted password storage")?;
+    let mut keys = KeyStore::load(&paths.keys_file())
+        .with_context(|| format!("could not load keys from {}", paths.keys_file().display()))?;
+    let password = read_vault_password("Vault password: ")?;
+    let options = ImportOptions { apply_settings: cli.keychain_apply_settings };
+    let context = zackkey::ImportContext {
+        keys_dir: &paths.keys_dir(),
+        secrets: &secrets,
+        settings: Some(settings),
+        options,
+    };
+    let summary = zackkey::import_zackkey_file(file, &password, hosts, &mut keys, context)
+        .map_err(|err| anyhow!("could not import {}: {err}", file.display()))?;
+
+    hosts.save(&paths.hosts_file()).context("could not save hosts")?;
+    keys.save(&paths.keys_file()).context("could not save keys")?;
+    if summary.settings_applied {
+        settings.save(&paths.settings_file()).context("could not save settings")?;
+    }
+    println!("{}", summary.describe());
     Ok(())
 }
 
@@ -640,6 +801,35 @@ auth = { type = "key", path = "~/.ssh/id_ed25519" }
             let err = resolve_err(spec, user, port, &hosts);
             assert!(err.contains(expected), "spec={spec:?}: expected {expected:?} in {err:?}");
         }
+    }
+
+    #[test]
+    fn keychain_selection_defaults_and_flags() {
+        let default = Cli::try_parse_from(["zack"]).unwrap();
+        let selection = default.keychain_selection();
+        assert!(selection.keys && selection.hosts && selection.passwords);
+        assert!(!selection.settings);
+
+        let only_keys = Cli::try_parse_from(["zack", "--keychain-keys"]).unwrap();
+        let selection = only_keys.keychain_selection();
+        assert!(selection.keys);
+        assert!(!selection.hosts && !selection.passwords && !selection.settings);
+
+        let everything = Cli::try_parse_from([
+            "zack",
+            "--export-keychain",
+            "out.zackkey",
+            "--keychain-keys",
+            "--keychain-hosts",
+            "--keychain-passwords",
+            "--keychain-settings",
+        ])
+        .unwrap();
+        assert_eq!(
+            everything.export_keychain.as_deref(),
+            Some(std::path::Path::new("out.zackkey"))
+        );
+        assert!(everything.keychain_selection().settings);
     }
 
     #[test]

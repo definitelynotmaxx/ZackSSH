@@ -681,19 +681,15 @@ async fn failed_password_auth_never_echoes_the_secret() {
 #[test]
 fn saved_passwords_are_stored_only_as_ciphertext() {
     let mut store = zackssh::config::HostStore::default();
-    store
-        .add(zackssh::config::Host {
-            name: "prod".to_owned(),
-            address: "203.0.113.10".to_owned(),
-            port: 22,
-            user: "deploy".to_owned(),
-            auth: AuthConfig::Password,
-            theme: None,
-            favorite: false,
-            icon: None,
-            password_enc: Some("v1:00112233445566778899aabb:deadbeef".to_owned()),
-        })
-        .expect("valid host");
+    let mut host = zackssh::config::Host::adhoc(
+        "prod".to_owned(),
+        "203.0.113.10".to_owned(),
+        22,
+        "deploy".to_owned(),
+    );
+    host.auth = AuthConfig::Password;
+    host.password_enc = Some("v1:00112233445566778899aabb:deadbeef".to_owned());
+    store.add(host).expect("valid host");
     let toml = store.to_toml().expect("serialize hosts");
     assert!(toml.contains("password_enc = \"v1:"), "{toml}");
     assert!(!toml.contains("hunter2"), "{toml}");

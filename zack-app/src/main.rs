@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
-use zackssh::config::{ConfigPaths, HostStore, Settings};
+use zackssh::config::{ConfigPaths, HostStore, KeyStore, Settings};
 
 fn main() -> eframe::Result {
     let args = Args::parse();
@@ -76,8 +76,11 @@ fn resolve_paths(config_dir: Option<PathBuf>) -> ConfigPaths {
 /// Run the main window (persistent sidebar with hosts above sessions).
 fn run_dashboard(paths: ConfigPaths, minimized: bool) -> eframe::Result {
     let _ = paths.ensure_dirs();
+    // Assign stable ids to any legacy entries before anything reads them.
+    let _ = zackssh::config::migrate_dir(&paths);
     let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
     let hosts = HostStore::load(&paths.hosts_file()).map_err(|err| err.to_string());
+    let keys = KeyStore::load(&paths.keys_file()).map_err(|err| err.to_string());
     // Refresh the autostart command so it points at this executable.
     if settings.autostart {
         let _ = autostart::apply(true);
@@ -95,7 +98,7 @@ fn run_dashboard(paths: ConfigPaths, minimized: bool) -> eframe::Result {
             .with_visible(!start_hidden),
         ..Default::default()
     };
-    let init = app::DashboardInit { paths, settings, hosts };
+    let init = app::DashboardInit { paths, settings, hosts, keys };
 
     eframe::run_native(
         "ZackSSH",

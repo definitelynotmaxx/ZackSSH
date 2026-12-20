@@ -25,3 +25,4 @@ pub mod secrets;
 pub mod ssh;
 pub mod term;
 pub mod ui;
+pub mod zackkey;

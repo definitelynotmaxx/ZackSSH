@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
+use uuid::Uuid;
 
 use crate::action::Action;
 use crate::config::{AuthConfig, ConfigPaths, Host, HostStore, Settings, Theme, ThemeStore};
@@ -113,6 +114,8 @@ pub struct HostEditState {
     /// `Some(name)` when editing an existing host (rename target), `None` for
     /// a new host.
     pub original_name: Option<String>,
+    /// Stable identity of the host (preserved across edits).
+    pub id: Uuid,
     pub name: String,
     pub address: String,
     pub port: String,
@@ -126,6 +129,12 @@ pub struct HostEditState {
     /// Encrypted password carried through an edit so the CLI never drops a
     /// secret saved by the desktop client.
     pub password_enc: Option<String>,
+    /// Stable identity of the saved password.
+    pub password_id: Option<Uuid>,
+    /// Managed key reference carried through an edit.
+    pub key_id: Option<Uuid>,
+    /// Optional jump host reference carried through an edit.
+    pub jump_host_id: Option<Uuid>,
     pub field: EditField,
     pub error: Option<String>,
 }
@@ -135,6 +144,7 @@ impl HostEditState {
     pub fn new_host() -> Self {
         Self {
             original_name: None,
+            id: Uuid::new_v4(),
             name: String::new(),
             address: String::new(),
             port: "22".to_owned(),
@@ -144,6 +154,9 @@ impl HostEditState {
             favorite: false,
             icon: None,
             password_enc: None,
+            password_id: None,
+            key_id: None,
+            jump_host_id: None,
             field: EditField::Name,
             error: None,
         }
@@ -153,6 +166,7 @@ impl HostEditState {
     pub fn from_host(host: &Host) -> Self {
         Self {
             original_name: Some(host.name.clone()),
+            id: host.id,
             name: host.name.clone(),
             address: host.address.clone(),
             port: host.port.to_string(),
@@ -162,6 +176,9 @@ impl HostEditState {
             favorite: host.favorite,
             icon: host.icon.clone(),
             password_enc: host.password_enc.clone(),
+            password_id: host.password_id,
+            key_id: host.key_id,
+            jump_host_id: host.jump_host_id,
             field: EditField::Name,
             error: None,
         }
@@ -197,6 +214,7 @@ impl HostEditState {
         let password_enc =
             if matches!(auth, AuthConfig::Password) { self.password_enc.clone() } else { None };
         let host = Host {
+            id: self.id,
             name: self.name.trim().to_owned(),
             address: self.address.trim().to_owned(),
             port,
@@ -206,6 +224,9 @@ impl HostEditState {
             favorite: self.favorite,
             icon: self.icon.clone(),
             password_enc,
+            password_id: self.password_id,
+            key_id: self.key_id,
+            jump_host_id: self.jump_host_id,
         };
         host.validate()?;
         Ok(host)

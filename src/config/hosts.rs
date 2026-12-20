@@ -22,6 +22,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::{ConfigError, read_optional, write_atomic};
 
@@ -29,6 +30,11 @@ const HOSTS_HEADER: &str = "\
 # ZackSSH hosts — managed by `zack` and safe to edit by hand.
 # See README.md for the full configuration reference.
 ";
+
+/// Generate a fresh UUIDv4 for a new host.
+fn new_id() -> Uuid {
+    Uuid::new_v4()
+}
 
 /// How ZackSSH should authenticate against a host.
 ///
@@ -75,6 +81,10 @@ fn is_false(value: &bool) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
+    /// Stable identity of the host; used for merge decisions instead of the
+    /// name. Assigned automatically when an older file has no `id` yet.
+    #[serde(default = "new_id")]
+    pub id: Uuid,
     pub name: String,
     pub address: String,
     #[serde(default = "default_port")]
@@ -92,6 +102,15 @@ pub struct Host {
     /// Saved password encrypted by the desktop client (see `crate::secrets`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_enc: Option<String>,
+    /// Stable identity of the saved password (used by `.zackkey` export/import).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_id: Option<Uuid>,
+    /// Managed key used for key authentication (see `crate::config::keys`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<Uuid>,
+    /// Optional jump host reference (reserved for future use).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<Uuid>,
 }
 
 impl Host {
@@ -99,6 +118,7 @@ impl Host {
     /// It is never persisted unless the user saves it explicitly.
     pub fn adhoc(name: String, address: String, port: u16, user: String) -> Self {
         Self {
+            id: new_id(),
             name,
             address,
             port,
@@ -108,6 +128,9 @@ impl Host {
             favorite: false,
             icon: None,
             password_enc: None,
+            password_id: None,
+            key_id: None,
+            jump_host_id: None,
         }
     }
 
@@ -240,6 +263,26 @@ impl HostStore {
     /// Look up a host by name (exact match first, then case-insensitive).
     pub fn get(&self, name: &str) -> Option<&Host> {
         self.index_of(name).and_then(|index| self.hosts.get(index))
+    }
+
+    /// Look up a host by its stable id.
+    pub fn get_by_id(&self, id: Uuid) -> Option<&Host> {
+        self.hosts.iter().find(|host| host.id == id)
+    }
+
+    /// Look up a host by id for mutation.
+    pub fn get_by_id_mut(&mut self, id: Uuid) -> Option<&mut Host> {
+        self.hosts.iter_mut().find(|host| host.id == id)
+    }
+
+    /// Whether a host with this id already exists.
+    pub fn contains_id(&self, id: Uuid) -> bool {
+        self.get_by_id(id).is_some()
+    }
+
+    /// Whether a host name is already taken (case-insensitively).
+    pub fn name_taken(&self, name: &str) -> bool {
+        self.hosts.iter().any(|host| host.name.eq_ignore_ascii_case(name))
     }
 
     /// Validate every host and reject duplicate names.
