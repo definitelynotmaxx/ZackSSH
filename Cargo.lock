@@ -4512,6 +4512,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "self-replace"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
+dependencies = [
+ "fastrand",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "self_cell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6332,7 +6343,7 @@ dependencies = [
 
 [[package]]
 name = "zack-app"
-version = "0.1.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -6361,13 +6372,18 @@ dependencies = [
  "clap",
  "crossterm",
  "dirs 7.0.0",
+ "ed25519-dalek",
  "getrandom 0.3.4",
  "hex",
+ "minreq",
  "portable-pty",
  "ratatui",
  "russh",
+ "self-replace",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

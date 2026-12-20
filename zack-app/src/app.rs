@@ -34,6 +34,8 @@ use crate::session::{AppSession, Bridge, SessionState};
 use crate::terminal;
 use crate::theme::{self, Metrics, Palette};
 use crate::tray::{self, Tray, TrayCommand};
+use crate::updater::Version;
+use crate::updater::ui::{Notice as UpdateNotice, UpdateUi};
 use crate::widgets::{self, ButtonStyle, Icon};
 
 /// How long a toast stays on screen, in seconds.
@@ -293,6 +295,8 @@ struct SettingsDraft {
     font_size: f32,
     tray_mode: bool,
     autostart: bool,
+    /// Check for a newer release on every start.
+    auto_update: bool,
     macros: Vec<MacroRow>,
     error: Option<String>,
     /// Keychain export: include managed keys.
@@ -322,6 +326,7 @@ impl SettingsDraft {
             font_size: 0.0,
             tray_mode: false,
             autostart: false,
+            auto_update: true,
             macros: Vec::new(),
             error: None,
             kc_export_keys: true,
@@ -371,6 +376,8 @@ pub struct ZackApp {
 
     toasts: Vec<Toast>,
     action: Option<Action>,
+
+    updater: UpdateUi,
 
     tray: Option<Tray>,
     tray_dirty: bool,
@@ -432,6 +439,13 @@ impl ZackApp {
         };
 
         let icons_dir = paths.dir().join("icons");
+        let current_version = zackssh::updater::check::parse_version(env!("CARGO_PKG_VERSION"))
+            .unwrap_or_else(|_| Version::new(0, 0, 0));
+        let skipped = settings
+            .skipped_version
+            .as_deref()
+            .and_then(|text| zackssh::updater::check::parse_version(text).ok());
+        let updater = UpdateUi::new(paths.dir(), current_version, settings.auto_update, skipped);
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             paths,
@@ -460,6 +474,7 @@ impl ZackApp {
             focus_terminal: false,
             toasts: Vec::new(),
             action: None,
+            updater,
             tray: None,
             tray_dirty: false,
             tray_attempted: false,
@@ -535,6 +550,10 @@ impl ZackApp {
         }
 
         self.pump();
+
+        self.updater.maybe_auto_check();
+        let notices = self.updater.poll();
+        self.handle_update_notices(notices);
 
         for command in tray::poll() {
             match command {
@@ -723,6 +742,7 @@ impl ZackApp {
             font_size: self.settings.terminal_font_size,
             tray_mode: self.settings.ready_mode && tray::SUPPORTED,
             autostart: self.settings.autostart && tray::SUPPORTED,
+            auto_update: self.settings.auto_update,
             macros,
             error,
             ..SettingsDraft::keychain_defaults()
@@ -806,6 +826,7 @@ impl ZackApp {
             draft.font_size.clamp(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE);
         self.settings.ready_mode = draft.tray_mode && tray::SUPPORTED;
         self.settings.autostart = draft.autostart && tray::SUPPORTED && self.settings.ready_mode;
+        self.settings.auto_update = draft.auto_update;
 
         if let Err(err) = self.settings.save(&self.paths.settings_file()) {
             self.settings = previous;
@@ -822,7 +843,59 @@ impl ZackApp {
         self.palette = theme::install(&self.ctx, &self.theme);
         self.preview_theme = None;
         self.sync_tray(true);
+        self.updater.set_preferences(self.settings.auto_update, self.skipped_version());
         self.toast("Settings saved", ToastKind::Success);
+    }
+
+    /// The skipped version from the persisted settings, if it parses.
+    fn skipped_version(&self) -> Option<Version> {
+        self.settings
+            .skipped_version
+            .as_deref()
+            .and_then(|text| zackssh::updater::check::parse_version(text).ok())
+    }
+
+    /// Persist a "skip this version" choice and refresh the updater policy.
+    fn persist_skipped(&mut self, version: &Version) {
+        self.settings.skipped_version = Some(version.to_string());
+        if let Err(err) = self.settings.save(&self.paths.settings_file()) {
+            self.toast(format!("Could not save settings: {err}"), ToastKind::Error);
+            return;
+        }
+        self.updater.set_preferences(self.settings.auto_update, self.skipped_version());
+    }
+
+    /// Act on the notices produced by the updater UI and worker.
+    fn handle_update_notices(&mut self, notices: Vec<UpdateNotice>) {
+        for notice in notices {
+            match notice {
+                UpdateNotice::Info(message) => self.toast(message, ToastKind::Success),
+                UpdateNotice::Error(message) => self.toast(message, ToastKind::Error),
+                UpdateNotice::SkipVersion(version) => self.persist_skipped(&version),
+                UpdateNotice::StartDownload(release) => self.updater.start_download(release),
+                UpdateNotice::Restart { path, version } => self.restart_into(&path, &version),
+                UpdateNotice::Dismiss => self.updater.dismiss(),
+            }
+        }
+    }
+
+    /// Disconnect sessions, flush settings, swap in the downloaded binary and
+    /// restart. On any failure the running version is left untouched.
+    fn restart_into(&mut self, path: &std::path::Path, version: &Version) {
+        self.disconnect_all();
+        if let Err(err) = self.settings.save(&self.paths.settings_file()) {
+            self.toast(format!("Could not save settings before restart: {err}"), ToastKind::Error);
+            return;
+        }
+        match self.updater.perform_restart(path, version) {
+            Ok(()) => {
+                self.quitting = true;
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(err) => {
+                self.toast(format!("The update could not be applied: {err}"), ToastKind::Error);
+            }
+        }
     }
 
     // -- keychain ---------------------------------------------------------
@@ -2094,6 +2167,10 @@ impl ZackApp {
         if self.active_prompt().is_some() {
             self.secret_modal();
         }
+        let ctx = self.ctx.clone();
+        let palette = self.palette;
+        let notices = self.updater.show(&ctx, &palette);
+        self.handle_update_notices(notices);
     }
 
     fn modal_frame(palette: &Palette) -> Frame {
@@ -2193,6 +2270,8 @@ impl ZackApp {
         let mut chosen_theme = None;
         let mut export_requested = false;
         let mut import_requested = false;
+        let mut check_now = false;
+        let updater_checking = self.updater.is_checking();
         let max_scroll = (ctx.content_rect().height() - 240.0).clamp(180.0, 430.0);
 
         let response = egui::Modal::new(Id::unique("zack-settings"))
@@ -2417,6 +2496,25 @@ impl ZackApp {
                                             )
                                             .wrap(),
                                         );
+                                    });
+                                ui.add_space(10.0);
+
+                                widgets::section_label(ui, "UPDATES", &palette);
+                                Frame::NONE
+                                    .fill(palette.bg)
+                                    .stroke(Stroke::new(1.0, palette.border))
+                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
+                                    .inner_margin(Margin::same(14))
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
+                                        if crate::updater::ui::update_settings_row(
+                                            ui,
+                                            &palette,
+                                            &mut draft.auto_update,
+                                            updater_checking,
+                                        ) {
+                                            check_now = true;
+                                        }
                                     });
                             }
                             SettingsTab::KeyCommands => {
@@ -2725,6 +2823,11 @@ impl ZackApp {
         if import_requested {
             draft.kc_status = Some(self.keychain_import(&draft));
         }
+        if check_now {
+            self.settings.auto_update = draft.auto_update;
+            self.updater.set_preferences(self.settings.auto_update, self.skipped_version());
+            self.updater.start_check(true);
+        }
         let closed = response.should_close();
         if save {
             self.settings_draft = Some(draft);
@@ -3020,7 +3123,7 @@ impl eframe::App for ZackApp {
             self.dispatch(action);
         }
         let pending = self.sessions.iter().any(AppSession::is_pending);
-        if pending || !self.toasts.is_empty() || self.icons.is_loading() {
+        if pending || !self.toasts.is_empty() || self.icons.is_loading() || self.updater.is_busy() {
             self.ctx.request_repaint_after(Duration::from_millis(100));
         }
     }

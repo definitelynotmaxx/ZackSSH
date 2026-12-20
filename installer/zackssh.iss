@@ -9,7 +9,7 @@
 ;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\zackssh.iss
 
 #define AppName "ZackSSH"
-#define AppVersion "0.1.0"
+#define AppVersion "0.16.0"
 #define AppPublisher "ZackSSH"
 #define AppURL "https://github.com/definitelynotmaxx/ZackSSH"
 #define AppExeName "zack-app.exe"

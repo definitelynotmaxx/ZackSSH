@@ -11,6 +11,7 @@
 //! * [`secrets`] — encrypted-at-rest storage for saved passwords.
 //! * [`term`] — terminal emulator wrapper and ratatui renderer.
 //! * [`ui`] — host list, terminal view, status bar and dialogs.
+//! * [`updater`] — release check, verified download and self-replace.
 //! * [`app`] — application state and the decoupled event loop.
 
 #![forbid(unsafe_code)]
@@ -25,4 +26,5 @@ pub mod secrets;
 pub mod ssh;
 pub mod term;
 pub mod ui;
+pub mod updater;
 pub mod zackkey;

@@ -185,6 +185,11 @@ pub struct Settings {
     pub ready_mode: bool,
     /// Start hidden in the tray when signing in to Windows.
     pub autostart: bool,
+    /// Check GitHub for a newer release on every start.
+    pub auto_update: bool,
+    /// A release version the user chose to skip; it is not offered again, but
+    /// newer versions still are.
+    pub skipped_version: Option<String>,
 }
 
 impl Default for Settings {
@@ -194,6 +199,8 @@ impl Default for Settings {
             terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
             ready_mode: false,
             autostart: false,
+            auto_update: true,
+            skipped_version: None,
         }
     }
 }
@@ -326,6 +333,8 @@ mod tests {
             terminal_font_size: 18.0,
             ready_mode: true,
             autostart: true,
+            auto_update: false,
+            skipped_version: Some("0.17.0".into()),
         };
         custom.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), custom);
@@ -337,6 +346,8 @@ mod tests {
         assert_eq!(legacy.terminal_font_size, DEFAULT_TERMINAL_FONT_SIZE);
         assert!(!legacy.ready_mode);
         assert!(!legacy.autostart);
+        assert!(legacy.auto_update);
+        assert!(legacy.skipped_version.is_none());
 
         fs::write(&path, "theme = \"dracula\"\nterminal_font_size = 7.5\n").unwrap();
         let err = Settings::load(&path).unwrap_err().to_string();

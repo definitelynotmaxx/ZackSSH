@@ -20,6 +20,7 @@ mod session;
 mod terminal;
 mod theme;
 mod tray;
+mod updater;
 mod wallpaper;
 mod widgets;
 

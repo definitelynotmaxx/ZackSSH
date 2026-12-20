@@ -1,0 +1,148 @@
+name: release
+
+# Publishing a tag like `v0.17.0` (or the legacy two-component `V0.17`) builds
+# the Windows binaries, signs the updater payload with the Ed25519 key held in
+# the `UPDATE_SIGNING_KEY` secret and attaches everything to a GitHub release.
+#
+# The in-app updater only installs a release when it finds the per-platform
+# binary *and* its `<binary>.sig` sibling, so signing is not optional: without
+# the secret the job fails on purpose rather than shipping an unsigned release.
+#
+# Release conventions the client relies on:
+#   * tag          = semver, `vX.Y.Z` (or `vX.Y`, padded to `X.Y.0`)
+#   * release body = the Markdown release notes shown in the update popup
+#   * asset name   = `zackssh-<target-triple>[.exe]`
+#   * signature    = `zackssh-<target-triple>[.exe].sig` (lowercase hex Ed25519)
+#
+# The legacy names `zack-app.exe` / `zack.exe` are also published (identical
+# bytes plus their `.sig`) so clients built before the per-platform naming
+# convention can still update.
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "V*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Derive the version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -eq "") { $tag = "v0.0.0" }
+          $core = $tag.TrimStart('v', 'V')
+          $parts = $core.Split('.')
+          while ($parts.Count -lt 3) { $parts += '0' }
+          $version = ($parts[0..2] -join '.')
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Stamp the version into zack-app
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          (Get-Content zack-app/Cargo.toml) `
+            -replace '^version = ".*"', "version = `"$version`"" |
+            Set-Content zack-app/Cargo.toml
+
+      - name: Build the workspace
+        run: cargo build --workspace --release
+
+      - name: Stage and sign the updater payload
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            throw "The UPDATE_SIGNING_KEY secret is required: releases must be signed."
+          }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $asset = "zackssh-x86_64-pc-windows-msvc.exe"
+          Copy-Item "target/release/zack-app.exe" "out/$asset" -Force
+          cargo run --release -p zackssh --example update_sign -- "out/$asset"
+          # Legacy aliases for clients that predate the per-platform naming.
+          Copy-Item "out/$asset" "out/zack-app.exe" -Force
+          Copy-Item "out/$asset.sig" "out/zack-app.exe.sig" -Force
+
+      # ------------------------------------------------------------------
+      # Future: Authenticode code signing (Windows SmartScreen).
+      #
+      # The installer and the portable binary are currently unsigned, so
+      # SmartScreen may warn on first run. To enable it, store the base64 of
+      # your `.pfx` as the `WINDOWS_CERT_PFX` secret (and its password as
+      # `WINDOWS_CERT_PASSWORD`), then re-enable the step below. Sign the
+      # *staged* asset before signing/uploading it:
+      #
+      # - name: Sign with Authenticode
+      #   if: ${{ env.WINDOWS_CERT_PFX != '' }}
+      #   shell: pwsh
+      #   run: |
+      #     $pfx = "$env:RUNNER_TEMP\cert.pfx"
+      #     [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+      #     signtool sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD `
+      #       out\zackssh-x86_64-pc-windows-msvc.exe
+      # ------------------------------------------------------------------
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ZackSSH ${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
+          files: |
+            out/zackssh-x86_64-pc-windows-msvc.exe
+            out/zackssh-x86_64-pc-windows-msvc.exe.sig
+            out/zack-app.exe
+            out/zack-app.exe.sig
+
+  # ----------------------------------------------------------------------
+  # Future: macOS (and Linux) builds + Apple notarization.
+  #
+  # The updater already understands the other target triples
+  # (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `*-unknown-linux-gnu`);
+  # only the release jobs are missing. A macOS job would build, sign the
+  # binary with the Ed25519 key exactly like the Windows job, then run
+  # `xcrun notarytool submit --wait` and `xcrun stapler staple` with an
+  # App Store Connect API key before attaching `zackssh-<triple>` and its
+  # `.sig`. A Linux job is the same minus notarization.
+  #
+  # macos:
+  #   runs-on: macos-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: dtolnay/rust-toolchain@stable
+  #     - run: cargo build --workspace --release
+  #     - name: Sign and notarize
+  #       shell: bash
+  #       env:
+  #         UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+  #       run: |
+  #         asset="zackssh-aarch64-apple-darwin"
+  #         cp target/release/zack-app "out/$asset"
+  #         cargo run --release -p zackssh --example update_sign -- "out/$asset"
+  #         # codesign + notarytool + stapler here
+  #     - uses: softprops/action-gh-release@v2
+  #       with:
+  #         tag_name: ${{ github.ref_name }}
+  #         files: out/*
+  # ----------------------------------------------------------------------

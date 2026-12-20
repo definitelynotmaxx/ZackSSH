@@ -61,6 +61,11 @@
   movement, alt screen, scroll regions, 5000-line scrollback, PTY resize on window resize.
 - **Themes as plain TOML.** Three built-ins (`zack-dark`, `dracula`, `solarized-dark`), your
   own themes in `themes/*.toml`, optional per-host override.
+- **Self-update, signature-checked.** On every start (when enabled) ZackSSH asks GitHub for
+  the latest release; if one is newer, a popup shows the release notes. **Update now** downloads
+  the platform binary, verifies its Ed25519 signature against the key embedded in the app and
+  only then offers to restart into it — never a silent background install. See
+  [Updates](#updates).
 - **No cloud, no account, no telemetry.** Hosts and settings are readable TOML files on your
   machine. Plaintext secrets are never logged and saved passwords are encrypted at rest.
 
@@ -139,7 +144,8 @@ the dashboard. Type in the terminal; `F3` runs
 `clear`. When a session drops, **Reconnect** retries with the same host and PTY size. For
 password hosts, tick **Save password (encrypted)** in the host editor to skip the prompt next
 time. The **Settings** button in the sidebar footer opens a tabbed dialog: **General**
-(theme, terminal text size, keep running in the tray, Start with Windows, storage paths) and
+(theme, terminal text size, keep running in the tray, Start with Windows, update checks, storage
+paths) and
 **Key commands** (add, edit, reorder-by-key and remove macros and what they send). With
 **Keep running in tray** on, closing the window keeps ZackSSH and its sessions in the system tray;
 click the tray icon for a menu of all hosts that opens them in the main window, plus
@@ -381,13 +387,16 @@ theme = "zack-dark"           # active theme id (built-in or custom file stem)
 terminal_font_size = 14.0     # terminal text size in points, 8.0..=32.0
 ready_mode = false            # keep running in the Windows tray after closing the window
 autostart = false             # start hidden in the tray at sign-in (requires ready_mode)
+auto_update = true            # check GitHub for a newer release on every start
+# skipped_version = "0.17.0"  # a release the user chose to skip (written by the app)
 ```
 
 Older files that only contain `theme` still load; omitted fields use the defaults shown above.
 Unknown keys are rejected, and `terminal_font_size` must be finite and within `8.0..=32.0`.
 The `ready_mode` key is kept for compatibility and controls **Keep running in tray** in the
-desktop app. The **Settings** dialog edits all four fields plus `macros.toml` and writes both
-atomically. A missing file means defaults.
+desktop app. `auto_update` and `skipped_version` drive the self-updater (see
+[Updates](#updates)). The **Settings** dialog edits these fields plus `macros.toml` and writes
+both atomically. A missing file means defaults.
 
 ### Logging
 
@@ -478,6 +487,76 @@ Afterwards a summary like `12 host(s) imported, 3 skipped (already present); …
 
 ---
 
+## Updates
+
+The desktop app can update itself in place, without touching your data. It checks GitHub's
+*latest release* endpoint for the `definitelynotmaxx/ZackSSH` repository and compares the tag
+against the running build's version.
+
+### How it behaves
+
+- **On start:** if **Automatic updates** is on (the default), a check runs in the background
+  once per launch. It is silent unless a newer release is found; a failed check (offline,
+  rate-limited, GitHub down) never interrupts you.
+- **Update popup:** shows the release title, your current version and the release notes
+  (rendered as Markdown), with three choices:
+  - **Update now** — download and install.
+  - **Skip this version** — remember the version in `config.toml` so it is not offered again
+    (a *newer* release still is).
+  - **Later** — dismiss for this session.
+- **Download & verify:** the platform binary is streamed into the OS temp directory with a
+  progress bar. Its Ed25519 signature (`<binary>.sig` on the release) is checked against the
+  public key compiled into the app. A mismatch, a truncated download or an unsigned release
+  aborts the update, deletes the download and leaves the running version untouched.
+- **Restart:** after verification you get **Restart now**. The current executable is copied to
+  `zack-app.exe.bak` (never deleted), the new binary replaces the running one, and a fresh
+  process is started in the same working directory with the same arguments. The `.bak` is
+  removed once the new build starts cleanly; if it does not, the next launch keeps the backup
+  and tells you where it is so you can restore it by hand.
+- **Settings → General → Updates:** the **Automatic updates** toggle and a **Check now** button.
+
+### Security model
+
+- Updates are **signature-verified with Ed25519**. The public key lives in
+  `src/updater/verify.rs` (`UPDATE_PUBKEY`); the matching secret key is only ever held as the
+  `UPDATE_SIGNING_KEY` CI secret. A release without a valid `.sig` for the chosen binary is
+  refused, so a compromised or spoofed download URL cannot install arbitrary code.
+- **The update never writes to your data directory.** All writes go through a `WriteScope`
+  that only permits the install directory and the temp directory; a write that would land in
+  the config folder (hosts, keys, `secrets.key`, settings) is rejected. An integration test
+  simulates an update and asserts the data directory stays byte-identical.
+- Saved hosts, keys, passwords and settings are read and written by the app exactly as before —
+  updating only replaces the executable.
+
+### Publishing a signed release
+
+Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml). Pushing
+a tag (`v0.17.0`, or the legacy two-component `V0.17`) runs the job, which:
+
+1. derives the version from the tag and stamps it into `zack-app/Cargo.toml`,
+2. builds the workspace in release mode,
+3. stages the binary as `zackssh-x86_64-pc-windows-msvc.exe` and signs it with
+   `cargo run -p zackssh --example update_sign`, producing `….exe.sig`,
+4. also publishes the legacy `zack-app.exe` / `zack-app.exe.sig` names, and
+5. creates the GitHub release with auto-generated notes.
+
+**Signing key setup (one-time):**
+
+```sh
+cargo run -p zackssh --example update_keygen
+# public key  -> paste into UPDATE_PUBKEY in src/updater/verify.rs, commit
+# secret key  -> add as the repository secret UPDATE_SIGNING_KEY (hex), never commit it
+```
+
+Rotate both keys together if the secret ever leaks: publish a release signed with the *old*
+key that contains the *new* public key, then update `UPDATE_PUBKEY` — clients verify each
+release against the key they shipped with.
+
+Authenticode (Windows SmartScreen) and Apple notarization are not enabled yet; the workflow
+contains commented steps showing where they would go.
+
+---
+
 ## Keybindings
 
 ### Desktop app
@@ -497,7 +576,8 @@ Afterwards a summary like `12 host(s) imported, 3 skipped (already present); …
 | **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, password + **Save password (encrypted)** for password auth, favorite, theme override, icon) |
 | Host editor **Icon** | Pick a built-in kind, **Choose image...** for a custom image, or **Auto** (website favicon for domains, else a server icon) |
 | **Delete host** | Delete confirmation |
-| Sidebar footer **Settings** | Settings dialog: **General** (theme, terminal text size, keep running in tray, Start with Windows, config folder and `secrets.key` path) and **Key commands** (macro rows) |
+| Sidebar footer **Settings** | Settings dialog: **General** (theme, terminal text size, keep running in tray, Start with Windows, automatic update checks + **Check now**, config folder and `secrets.key` path) and **Key commands** (macro rows) |
+| Update popup **Update now** / **Skip this version** / **Later** | Download and install a newer release / never offer that version again / dismiss for this session |
 | Session **Reconnect** / **Close session** | On a dropped session: reconnect with the same config and PTY size, or close the session |
 | Session **Cancel** while connecting | Abort the connection attempt |
 | `Enter` in terminal auth prompt | Submit passphrase / password (masked field; `Esc` cancels) |
@@ -677,6 +757,12 @@ The workspace covers both crates. The test suite is grouped by the property it p
   icon generator; the GUI, frameless window, sidebar, tray, wallpaper and installer are
   verified by compilation, clippy, a headless release build and manual testing in a real
   window.
+- **Updater** — `zackssh::updater` has unit tests for semver edge cases (pre-releases, equal,
+  older, padded tags), release JSON parsing, skip-version and pre-release policy, signature
+  accept/reject and tamper detection, and the write-scope invariant. Integration tests in
+  `tests/update_integration.rs` cover a simulated update that leaves the data directory
+  byte-identical, a failed start that keeps the backup and recommends a rollback, and offline
+  downloads that fail without panicking.
 - **Security** — auth prompts mask input and never render the secret; a rejected password
   never appears in a prompt or failure message; saved passwords are stored only as
   ChaCha20-Poly1305 ciphertext written by the desktop app (`saved_passwords_are_stored_only_as_ciphertext`),
@@ -715,6 +801,8 @@ regenerates the icon and wizard artwork (`installer\make-icon.ps1`) and invokes 
 - Split panes, and optional mouse-wheel scrolling in the CLI terminal
 - Desktop app: drag-and-drop host reordering, split panes and a command palette
 - Import hosts from `~/.ssh/config`; optional `known_hosts` update on first connect
+- Automatic rollback when an update fails to start, plus Authenticode-signed and
+  notarized release artifacts
 - SFTP side panel, port-forward manager and a plugin API for custom actions
 
 ---
