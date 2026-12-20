@@ -126,6 +126,9 @@ pub enum Icon {
     Gear,
     Server,
     Dots,
+    Minimize,
+    Maximize,
+    Restore,
 }
 
 /// The ten points of a five-pointed star, clockwise from the top.
@@ -233,6 +236,25 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for y in [-0.46, 0.0, 0.46] {
                 painter.circle_filled(p(0.0, y), (r * 0.13).max(1.2), color);
             }
+        }
+        Icon::Minimize => {
+            painter.line_segment([p(-0.5, 0.0), p(0.5, 0.0)], stroke);
+        }
+        Icon::Maximize => {
+            let square = Rect::from_center_size(c, Vec2::splat(r * 1.05));
+            painter.rect_stroke(square, CornerRadius::same(0), stroke, StrokeKind::Inside);
+        }
+        Icon::Restore => {
+            let back = Rect::from_center_size(
+                Pos2::new(c.x - r * 0.12, c.y - r * 0.12),
+                Vec2::splat(r * 0.95),
+            );
+            let front = Rect::from_center_size(
+                Pos2::new(c.x + r * 0.12, c.y + r * 0.12),
+                Vec2::splat(r * 0.95),
+            );
+            painter.rect_stroke(back, CornerRadius::same(0), stroke, StrokeKind::Inside);
+            painter.rect_stroke(front, CornerRadius::same(0), stroke, StrokeKind::Inside);
         }
     }
 }

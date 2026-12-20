@@ -33,13 +33,21 @@
 - **Two front-ends, one config.** The desktop app (`zack-app`) and the terminal client (`zack`)
   are built on the same library and read the same `hosts.toml`, `macros.toml` and themes.
   Add a host in one, connect to it from the other.
-- **A window per connection.** Double-click a host in the dashboard and its SSH terminal opens
-  in its own window right away with the connection already starting. Turn on **Ready mode** to
-  keep ZackSSH in the Windows tray and open any saved host straight from the tray menu, even
-  when the main window is closed.
-- **Hotkey macros that type for you.** Bind `F1`–`F12`, `Ctrl`/`Alt` chords to commands and
-  send them to the remote shell without leaving the keyboard. Defaults: `F3` = `clear`,
-  `F1` = `git status --short --branch`, `F2` = `history | tail -20`.
+- **Browser-style tabs in one window.** Double-click a host in the dashboard and it opens as a
+  tab in the same window, next to the **Hosts** tab. Each tab keeps its own SSH session,
+  terminal and optional per-host theme alive. Sessions keep running while the window is
+  hidden in the system tray.
+- **Custom window chrome.** The native title bar is replaced by a compact, theme-aware title
+  bar with drag-to-move, double-click to maximize and custom minimize, maximize/restore and
+  close buttons. Window edges stay resizable.
+- **Hotkey macros that type for you.** Bind `F1`–`F12` or `Ctrl`/`Alt` chords to commands and
+  send them to the remote shell without leaving the keyboard. Edit them in
+  **Settings → Key commands**. Defaults: `F3` = `clear`, `F1` = `git status --short --branch`,
+  `F2` = `history | tail -20`.
+- **Saved passwords, encrypted.** Tick **Save password (encrypted)** when editing a password
+  host and the password is stored as an opaque ChaCha20-Poly1305 ciphertext in `hosts.toml`.
+  The random key lives in `secrets.key` next to the config (owner-only on Unix). Saved
+  passwords are tried before prompting.
 - **Real SSH-2 with a clean auth chain.** `ssh-agent` → key file (Ed25519, ECDSA, RSA;
   encrypted keys prompt for the passphrase in the UI) → password prompt.
 - **A full terminal, not a text box.** 16/256/truecolor, bold, underline, reverse, cursor
@@ -47,7 +55,7 @@
 - **Themes as plain TOML.** Three built-ins (`zack-dark`, `dracula`, `solarized-dark`), your
   own themes in `themes/*.toml`, optional per-host override.
 - **No cloud, no account, no telemetry.** Hosts and settings are readable TOML files on your
-  machine. Secrets are never logged.
+  machine. Plaintext secrets are never logged and saved passwords are encrypted at rest.
 
 ---
 
@@ -117,13 +125,18 @@ cargo install --path .
 
 **Desktop app:** launch `zack-app` (or **ZackSSH** from the Start Menu). Click **New host**,
 fill in name, address, port, user and auth method, save. **Double-click a host card** (or a row
-in the sidebar, or use its **...** menu) to open a dedicated terminal window for that host — it
-starts connecting immediately and can be tiled next to other sessions. Type in the terminal;
-`F3` runs `clear`. When a session drops, **Reconnect** re-opens it with the same host and size.
-The gear button opens **Settings** (theme, terminal text size, Ready mode, Start with Windows).
-With **Ready mode** on, closing the dashboard keeps ZackSSH in the system tray; click the tray
-icon for a menu of all hosts that opens terminals directly, plus **Open ZackSSH**, **Settings**
-and **Quit**. **Start with Windows** launches the app hidden in the tray when you sign in.
+in the sidebar, or use its **...** menu) to open it in a new tab — the connection starts
+immediately. Use the tab strip to switch between the **Hosts** dashboard and any number of
+sessions, and the small **×** on a session tab to close it. Type in the terminal; `F3` runs
+`clear`. When a session drops, **Reconnect** retries with the same host and PTY size. For
+password hosts, tick **Save password (encrypted)** in the host editor to skip the prompt next
+time. The **Settings** button in the sidebar footer opens a tabbed dialog: **General**
+(theme, terminal text size, keep running in the tray, Start with Windows, storage paths) and
+**Key commands** (add, edit, reorder-by-key and remove macros and what they send). With
+**Keep running in tray** on, closing the window keeps ZackSSH and its tabs in the system tray;
+click the tray icon for a menu of all hosts that opens them in tabs in the main window, plus
+**Open ZackSSH**, **Settings** and **Quit**. **Start with Windows** launches the app hidden in
+the tray when you sign in.
 
 **CLI:**
 
@@ -200,7 +213,11 @@ Rules:
 - **Shift normalization:** an uppercase letter implies `Shift`. `"Alt+Q"` and
   `"Alt+Shift+q"` are the same chord; `"Alt+q"` is Alt + lowercase q. The built-in quit
   shortcut is plain `Alt+q`, so a macro that *replaces* quit is written `key = "Alt+q"`.
-- Active macros are shown in the status bar hints and in the `?` help dialog (CLI).
+- Active macros are shown in the status bar hints and in the `?` help dialog (CLI). In the
+  desktop app, macros are resolved for keys pressed in a focused terminal tab; **Settings →
+  Key commands** edits `macros.toml` with a row per binding (key, optional label, **Send
+  Enter**, command), validates keys before saving and applies changes immediately. Extra
+  actions of a hand-edited multi-action binding are preserved when saving from the desktop app.
 
 ---
 
@@ -221,6 +238,7 @@ Everything lives in one directory:
 | `macros.toml` | Hotkey macro definitions |
 | `config.toml` | Global settings |
 | `themes/*.toml` | Custom themes, one file per theme |
+| `secrets.key` | Random encryption key for saved passwords (owner-only on Unix) |
 | `logs/zackssh.log` | Diagnostic log (append-only, file only) |
 
 All TOML files are parsed strictly (`deny_unknown_fields`): a typo fails loudly with the file
@@ -240,6 +258,7 @@ user = "deploy"
 auth = { type = "agent" }  # or { type = "key", path = "~/.ssh/id_ed25519" } / { type = "password" }
 theme = "dracula"          # optional per-host theme override
 favorite = true            # optional, sorted first and shown with a star
+password_enc = "v1:..."    # optional, written by the desktop app (encrypted with secrets.key)
 ```
 
 - `name` must be unique (case-insensitively) and non-empty.
@@ -252,7 +271,13 @@ favorite = true            # optional, sorted first and shown with a star
     → password prompt. `~` expands to your home directory.
   - `{ type = "password" }` — password prompt only.
 - `theme` empty or omitted means "use the global theme".
-- There is no password field — secrets are never stored in `hosts.toml`.
+- `password_enc` is optional and only created by the desktop app when **Save password
+  (encrypted)** is ticked in the host editor. It stores `v1:<nonce>:<ciphertext>` in hex from
+  ChaCha20-Poly1305 with a fresh random nonce; the random 256-bit key is in `secrets.key`.
+  The plaintext password never appears in `hosts.toml`. The CLI preserves an existing
+  `password_enc` when editing a host but cannot create or read it; any tool that can read
+  `secrets.key` can decrypt saved passwords, so protect your config folder and use full-disk
+  encryption for strong protection at rest.
 
 ### `macros.toml`
 
@@ -314,8 +339,9 @@ autostart = false             # start hidden in the tray at sign-in (requires re
 
 Older files that only contain `theme` still load; omitted fields use the defaults shown above.
 Unknown keys are rejected, and `terminal_font_size` must be finite and within `8.0..=32.0`.
-The desktop app's **Settings** dialog edits all four fields and writes the file atomically. A
-missing file means defaults.
+The `ready_mode` key is kept for compatibility and controls **Keep running in tray** in the
+desktop app. The **Settings** dialog edits all four fields plus `macros.toml` and writes both
+atomically. A missing file means defaults.
 
 ### Logging
 
@@ -339,27 +365,38 @@ Logs go to file only, never to stdout/stderr (which would corrupt the TUI):
 
 | Input | Action |
 |---|---|
-| Double-click a host card / sidebar row | Open a dedicated terminal window for that host |
+| Title bar drag / double-click | Move the window / maximize or restore |
+| Title bar minimize, maximize/restore, close | Window controls (close hides to tray when **Keep running in tray** is on) |
+| Window borders and corners | Resize the frameless window (disabled while maximized) |
+| **Hosts** tab | Back to the dashboard; sessions keep running |
+| Session tab / tab **×** | Switch to a session tab / close it (disconnects that session) |
+| Tab strip **+** | Open the host editor for a new host |
+| Double-click a host card / sidebar row | Open the host in a new session tab |
 | Single click a host | Select it (highlight) |
 | Card star button | Toggle favorite (favorites sort first and appear in the tray menu first) |
-| Card **...** menu | Open terminal / Edit host / favorite toggle / Delete host |
+| Card **...** menu | Open in tab / Edit host / favorite toggle / Delete host |
 | Filter pills **All / Favorites / Other** | Filter the host grid |
-| **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, favorite, theme override) |
+| **New host** / **Edit host** | Host editor (name, address, port, user, auth, key path, password + **Save password (encrypted)** for password auth, favorite, theme override) |
 | **Delete host** | Delete confirmation |
 | Search field | Filter hosts live (name, address, user, auth, theme; favorites first) |
-| Sidebar gear | Settings: global theme, terminal text size, Ready mode, Start with Windows |
-| Terminal window **Reconnect** / **Close window** | On a dropped session: reconnect with the same config, or close the window |
-| Terminal window **Cancel** | Abort a connection attempt or a pending auth prompt |
+| Sidebar footer **Settings** | Settings dialog: **General** (theme, terminal text size, keep running in tray, Start with Windows, config folder and `secrets.key` path) and **Key commands** (macro rows) |
+| Session tab **Reconnect** / **Close tab** | On a dropped session: reconnect with the same config and PTY size, or close the tab |
+| Session tab **Cancel** while connecting | Abort the connection attempt |
 | `Enter` in terminal auth prompt | Submit passphrase / password (masked field; `Esc` cancels) |
 | Mouse wheel in terminal | Scroll back / forward through the 5000-line scrollback |
-| Close the dashboard with Ready mode on | Hide to the system tray; pick a host or **Quit ZackSSH** from the tray menu |
+| Close the window with **Keep running in tray** on | Hide to the system tray; pick a host or **Quit** from the tray menu |
 
-Each terminal window is a separate OS process (`zack-app --connect <HOST>`) with its own Tokio
-runtime and PTY. The SSH session is created in the window constructor, so the connection is
-already being negotiated while the first frame is laid out. The dashboard never blocks on
-network I/O; in Ready mode closing it sends `CancelClose` and hides the window, and tray menu
-clicks are handled in `egui`'s logic pass even while hidden. Resizing a terminal window
-resizes the emulator and sends a PTY `window-change` to the server using the visible viewport.
+The desktop app is a single process and single window. The dashboard lists saved hosts; every
+session lives in a tab in the same window with its own Tokio task and PTY on one shared
+runtime. Opening a host adds a tab and starts connecting immediately; tabs keep running and
+processing output while you look at another tab or hide the window to the tray. Tray host
+clicks show the window and open a new tab. The window is created without native decorations
+(`with_decorations(false)`): the title bar and tab strip are painted by egui using the active
+theme, and resize edges send egui `BeginResize` commands. Closing the window sends
+`ViewportCommand::Close`, so the existing close-to-tray interception still runs. Resizing a
+terminal tab resizes the emulator and sends a PTY `window-change` to the server using the
+visible viewport. Key commands and the built-in controls are resolved before keys are
+forwarded to the shell.
 
 ### CLI
 
@@ -427,10 +464,10 @@ returns to the host list, `Q` quits. `Alt+Q` and `Alt+C` work here too.
 | `--config-dir <DIR>` | Configuration directory (overrides `ZACKSSH_CONFIG_DIR`) |
 | `--list` | Print saved hosts (`*` marks favorites; tab-separated: marker, name, `user@address:port`, auth label, `theme=<id or ->`) and exit |
 
-`zack-app` also accepts `--config-dir <DIR>` and `--config-dir=<DIR>`, `--connect <HOST>` (or
-`--connect=<HOST>`) to open a terminal window for a saved host, and `--minimized` to start
-hidden in the tray when Ready mode is enabled (the autostart entry uses this). Errors in
-arguments or configuration are printed before the terminal is touched.
+`zack-app` also accepts `--config-dir <DIR>` and `--config-dir=<DIR>`, plus `--minimized` to
+start hidden in the tray when **Keep running in tray** is enabled (the autostart entry uses
+this). It opens saved hosts in tabs inside the same window; there is no separate terminal
+process mode.
 
 ---
 
@@ -446,18 +483,23 @@ assets/       README images
 
 - **Desktop app on `egui`/`eframe`** (`glow` backend): a native GPU-rendered window, no web
   view, no bundled browser. It reuses `zackssh::config`, `zackssh::ssh` and
-  `zackssh::term::TerminalEmulator` unchanged, so the CLI and the GUI never drift. Every
-  button, icon, card and dialog is painted with vector shapes and the bundled **Inter**
-  font (SIL OFL), so the UI looks the same on every machine and never depends on symbol
-  fonts or emoji.
-- **One process per terminal:** the dashboard spawns `zack-app --connect <HOST>` for every
-  session instead of hosting tabs. Windows are independent (close one without touching the
-  others), the connection starts during construction, and the tray menu opens terminals the
-  same way. The cost is one Tokio runtime per window, negligible next to the GPU context.
-  The tray icon uses `tray-icon` 0.24 (with `muda` menus) and the autostart entry uses
-  `winreg` 0.56 directly, so no extra shell process is needed. Both are Windows-only
-  dependencies; elsewhere Ready mode is disabled and the helpers are no-ops, so the crate
-  still builds on macOS and Linux.
+  `zackssh::term::TerminalEmulator`, so the CLI and the GUI never drift. Every button, icon,
+  card, tab and dialog is painted with vector shapes and the bundled **Inter** font (SIL
+  OFL), so the UI looks the same on every machine and never depends on symbol fonts or emoji.
+- **One window, many tabs:** the app owns a single `Bridge` (one Tokio runtime) and a list of
+  sessions; the active view is either the Hosts dashboard or a session tab. A custom frameless
+  title bar and browser-style tab strip sit above the content, and tray commands open tabs in
+  the same window. A tray menu and the autostart entry use `tray-icon` 0.24 (with `muda`
+  menus) and `winreg` 0.56 directly, so no extra shell process is needed. Both are
+  Windows-only dependencies; elsewhere tray mode is disabled and the helpers are no-ops, so
+  the crate still builds on macOS and Linux.
+- **Encrypted saved passwords:** `src/secrets.rs` uses pure-Rust `chacha20poly1305` 0.11
+  (AEAD, no platform crypto) with a random 32-byte key in `secrets.key` (Unix mode `0600`,
+  created atomically only when missing) and a fresh 96-bit nonce per encryption. Ciphertexts
+  are stored in `Host.password_enc`; the desktop app decrypts before spawning a session and
+  passes the plaintext through `SessionConfig.password` so `try_password` can authenticate
+  with it before falling back to the interactive prompt. The TUI carries `password_enc`
+  through edits so it never drops a saved secret, but it never creates or decrypts one.
 - **Terminal emulation:** `vt100` 0.18 directly with a small renderer (`src/term/renderer.rs`)
   for 16/256/truecolor, bold, dim, italic, underline, reverse, cursor, alt screen and scroll
   regions, plus a 5000-line scrollback ring. `tui-term` was evaluated and rejected: its
@@ -502,11 +544,14 @@ The workspace covers both crates. The test suite is grouped by the property it p
   sidebar, tab bar, status bar, onboarding, live search, inline editor validation, help
   overlay and resize handling.
 - **Desktop app** — unit tests for key encoding in the embedded terminal and the shared app
-  icon generator; the GUI, tray and installer are verified by compilation, clippy, a
-  headless release build and manual testing in a real window.
+  icon generator; the GUI, frameless window, tabs, tray and installer are verified by
+  compilation, clippy, a headless release build and manual testing in a real window.
 - **Security** — auth prompts mask input and never render the secret; a rejected password
-  never appears in a prompt or failure message; saved hosts have no secret field; the crate
-  is `#![forbid(unsafe_code)]` and secrets are never written to the log.
+  never appears in a prompt or failure message; saved passwords are stored only as
+  ChaCha20-Poly1305 ciphertext written by the desktop app (`saved_passwords_are_stored_only_as_ciphertext`),
+  the key file is created with owner-only permissions on Unix, encryption round-trips and
+  wrong-key/tamper rejection have unit tests; the crate is `#![forbid(unsafe_code)]` and
+  plaintext secrets are never written to the log.
 
 Opt-in tools against a real OpenSSH server:
 
@@ -551,8 +596,12 @@ regenerates the icon and wizard artwork (`installer\make-icon.ps1`) and invokes 
 - No mouse support in the CLI, no split panes, port forwarding or SFTP in v0.1.
 - Scrollback is capped at 5000 lines in memory and is not persisted.
 - The log file grows forever; rotate or delete it yourself.
-- Ready mode's tray icon and **Start with Windows** are Windows-only. On macOS and Linux the
-  dashboard and terminal windows work normally, but Ready mode stays off.
+- Tray mode's tray icon and **Start with Windows** are Windows-only. On macOS and Linux the
+  dashboard and terminal tabs work normally, but tray mode stays off.
+- Saved-password encryption protects against casual inspection of `hosts.toml`, backups and
+  synced copies; it is not a hardware-backed vault. Anyone who can read `secrets.key` can
+  decrypt saved passwords, and deleting or replacing `secrets.key` makes existing saved
+  passwords unreadable (ZackSSH then asks for the password again).
 - The Windows installer is unsigned, so SmartScreen may show a "Windows protected your PC"
   prompt on first run — choose **More info → Run anyway**.
 

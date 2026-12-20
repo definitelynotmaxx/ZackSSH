@@ -9,6 +9,7 @@
 //! auth = { type = "agent" }
 //! theme = "dracula"        # optional
 //! favorite = true          # optional
+//! password_enc = "v1:..."  # optional, written by the desktop client
 //! ```
 
 use std::path::Path;
@@ -77,13 +78,25 @@ pub struct Host {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub favorite: bool,
+    /// Saved password encrypted by the desktop client (see `crate::secrets`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_enc: Option<String>,
 }
 
 impl Host {
     /// An ad-hoc host built from the command line (`zack user@host:port`).
     /// It is never persisted unless the user saves it explicitly.
     pub fn adhoc(name: String, address: String, port: u16, user: String) -> Self {
-        Self { name, address, port, user, auth: AuthConfig::Agent, theme: None, favorite: false }
+        Self {
+            name,
+            address,
+            port,
+            user,
+            auth: AuthConfig::Agent,
+            theme: None,
+            favorite: false,
+            password_enc: None,
+        }
     }
 
     /// Human readable endpoint, e.g. `deploy@203.0.113.10:22`.
@@ -126,6 +139,14 @@ impl Host {
             && theme.trim().is_empty()
         {
             return Err("Theme override must not be blank; leave it empty for none.".to_owned());
+        }
+        if let Some(encoded) = &self.password_enc {
+            if encoded.trim().is_empty() {
+                return Err("Saved password is empty; remove it or enter it again.".to_owned());
+            }
+            if encoded.chars().any(|c| c.is_control()) {
+                return Err("Saved password must not contain control characters.".to_owned());
+            }
         }
         Ok(())
     }

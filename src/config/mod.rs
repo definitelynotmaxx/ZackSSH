@@ -8,8 +8,9 @@
 //! |------|---------|
 //! | `hosts.toml` | saved hosts |
 //! | `macros.toml` | hotkey macros |
-//! | `config.toml` | global settings (theme, terminal font size, ready mode) |
+//! | `config.toml` | global settings (theme, terminal font size, tray mode) |
 //! | `themes/*.toml` | custom themes |
+//! | `secrets.key` | random key used to encrypt saved passwords |
 //! | `logs/` | log files |
 
 pub mod hosts;
@@ -96,6 +97,11 @@ impl ConfigPaths {
 
     pub fn settings_file(&self) -> PathBuf {
         self.dir.join("config.toml")
+    }
+
+    /// Encryption key for passwords saved in `hosts.toml`.
+    pub fn secrets_key_file(&self) -> PathBuf {
+        self.dir.join("secrets.key")
     }
 
     pub fn themes_dir(&self) -> PathBuf {

@@ -8,6 +8,7 @@
 //! * [`config`] — hosts, macros, themes and settings (TOML).
 //! * [`macros`] — hotkey macro engine, key chords and key encoding.
 //! * [`ssh`] — connection, auth chain and PTY session tasks.
+//! * [`secrets`] — encrypted-at-rest storage for saved passwords.
 //! * [`term`] — terminal emulator wrapper and ratatui renderer.
 //! * [`ui`] — host list, terminal view, status bar and dialogs.
 //! * [`app`] — application state and the decoupled event loop.
@@ -20,6 +21,7 @@ pub mod app;
 pub mod config;
 pub mod logging;
 pub mod macros;
+pub mod secrets;
 pub mod ssh;
 pub mod term;
 pub mod ui;

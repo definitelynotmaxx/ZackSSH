@@ -45,6 +45,9 @@ pub struct SessionConfig {
     pub port: u16,
     pub user: String,
     pub auth: AuthConfig,
+    /// Saved password (decrypted from the host entry before connecting).
+    /// Tried before prompting the user.
+    pub password: Option<String>,
 }
 
 impl SessionConfig {
@@ -56,6 +59,7 @@ impl SessionConfig {
             port: host.port,
             user: host.user.clone(),
             auth: host.auth.clone(),
+            password: None,
         }
     }
 
@@ -777,6 +781,19 @@ async fn try_password(
     id: u64,
     endpoint: &str,
 ) -> Result<PasswordOutcome, String> {
+    if let Some(saved) = config.password.as_deref().filter(|password| !password.is_empty()) {
+        match handle.authenticate_password(config.user.clone(), saved).await {
+            Ok(result) if result.success() => {
+                info!(session = id, "authenticated with saved password");
+                return Ok(PasswordOutcome::Accepted);
+            }
+            Ok(_) => debug!(session = id, "saved password rejected"),
+            Err(err) => {
+                return Err(format!("SSH error while authenticating to {endpoint}: {err}"));
+            }
+        }
+    }
+
     for attempt in 1..=MAX_PASSWORD_ATTEMPTS {
         let peer = format!("{}@{}", config.user, config.address);
         let message = if attempt == 1 {

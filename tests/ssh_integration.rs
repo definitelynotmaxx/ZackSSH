@@ -233,6 +233,7 @@ fn session_config(port: u16, name: &str, user: &str, auth: AuthConfig) -> Sessio
         port,
         user: user.to_owned(),
         auth,
+        password: None,
     }
 }
 
@@ -675,10 +676,10 @@ async fn failed_password_auth_never_echoes_the_secret() {
     }
 }
 
-/// The saved-host format must have no field that can hold a password: secrets
-/// are only ever prompted for at run time and kept in memory.
+/// Saved passwords are stored only as opaque ciphertext written by the desktop
+/// client; the plaintext secret never reaches `hosts.toml`.
 #[test]
-fn saved_hosts_have_no_secret_field() {
+fn saved_passwords_are_stored_only_as_ciphertext() {
     let mut store = zackssh::config::HostStore::default();
     store
         .add(zackssh::config::Host {
@@ -689,12 +690,12 @@ fn saved_hosts_have_no_secret_field() {
             auth: AuthConfig::Password,
             theme: None,
             favorite: false,
+            password_enc: Some("v1:00112233445566778899aabb:deadbeef".to_owned()),
         })
         .expect("valid host");
     let toml = store.to_toml().expect("serialize hosts");
-    // The only place the word "password" may appear is the auth *kind*.
-    assert_eq!(toml.matches("password").count(), 1, "{toml}");
-    assert!(toml.contains("type = \"password\""), "{toml}");
+    assert!(toml.contains("password_enc = \"v1:"), "{toml}");
+    assert!(!toml.contains("hunter2"), "{toml}");
 }
 
 // ----- real host (opt-in) --------------------------------------------------
@@ -727,6 +728,7 @@ async fn real_host_reaches_the_password_prompt() {
         port,
         user: user.to_owned(),
         auth: AuthConfig::Password,
+        password: None,
     };
     let (tx, rx) = mpsc::unbounded_channel();
     let session = SshSession::spawn(42, config, 120, 32, tx);

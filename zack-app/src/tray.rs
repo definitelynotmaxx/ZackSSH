@@ -1,4 +1,4 @@
-//! System tray icon and host menu for Ready mode.
+//! System tray icon and host menu for tray mode.
 //!
 //! On Windows the tray icon is created and updated on the UI (main) thread
 //! with `tray-icon`. Menu clicks are forwarded to a global queue and wake the
@@ -18,7 +18,7 @@ pub enum TrayCommand {
     Open,
     /// Show the main window and open its settings dialog.
     Settings,
-    /// Open a terminal window for the named host.
+    /// Open a session tab for the named host and show the main window.
     Connect(String),
     /// Exit the application.
     Quit,

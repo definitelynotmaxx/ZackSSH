@@ -40,6 +40,8 @@ pub struct AppSession {
     pub endpoint: String,
     /// The configuration this session was opened with, kept for reconnecting.
     pub config: SessionConfig,
+    /// Per-host theme override captured when the tab was opened.
+    pub theme: Option<String>,
     pub handle: SshSession,
     pub emulator: TerminalEmulator,
     pub stage: SessionStage,
@@ -64,6 +66,7 @@ impl AppSession {
             name: config.name.clone(),
             endpoint: config.endpoint(),
             config: config.clone(),
+            theme: None,
             handle,
             emulator: TerminalEmulator::new(rows, cols),
             stage: SessionStage::Connecting,

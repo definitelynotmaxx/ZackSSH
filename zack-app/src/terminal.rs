@@ -5,7 +5,9 @@
 //! while the terminal was focused.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui};
+use zackssh::action::Action;
 use zackssh::config::Theme;
+use zackssh::macros::{KeyCode, KeyEvent, KeyModifiers, MacroEngine};
 use zackssh::term::TerminalEmulator;
 
 use crate::theme::{Palette, ansi};
@@ -28,6 +30,7 @@ pub fn show(
     palette: &Palette,
     font: FontId,
     focus_request: bool,
+    macros: &MacroEngine,
 ) -> TerminalOutput {
     let ctx = ui.ctx().clone();
     let (cell_w, cell_h) = metrics(ui, &font);
@@ -62,7 +65,8 @@ pub fn show(
     draw_screen(&painter, rect, emulator, theme, palette, &font, cell_w, cell_h, cols, rows);
     draw_cursor(&painter, rect, emulator, palette, &font, cell_w, cell_h, cols, rows);
 
-    let input = if response.has_focus() { collect_input(&ctx, emulator) } else { Vec::new() };
+    let input =
+        if response.has_focus() { collect_input(&ctx, emulator, macros) } else { Vec::new() };
 
     TerminalOutput { input, resize, focused: response.has_focus() }
 }
@@ -243,7 +247,14 @@ fn draw_cursor(
 }
 
 /// Drain key/text/paste events and encode them for the remote PTY.
-fn collect_input(ctx: &egui::Context, emulator: &mut TerminalEmulator) -> Vec<u8> {
+///
+/// Configured hotkey macros are matched before terminal encoding; when a key
+/// is bound, its actions run instead of forwarding the key sequence.
+fn collect_input(
+    ctx: &egui::Context,
+    emulator: &mut TerminalEmulator,
+    macros: &MacroEngine,
+) -> Vec<u8> {
     let events = ctx.input_mut(|input| {
         let mut taken = Vec::new();
         input.events.retain(|event| match event {
@@ -257,12 +268,46 @@ fn collect_input(ctx: &egui::Context, emulator: &mut TerminalEmulator) -> Vec<u8
     });
 
     let mut bytes = Vec::new();
+    let mut swallow_text: Option<char> = None;
     for event in events {
         match event {
-            egui::Event::Text(text) | egui::Event::Paste(text) => {
+            egui::Event::Text(text) => {
+                if let Some(expected) = swallow_text.take()
+                    && text.chars().count() == 1
+                    && text.chars().next().is_some_and(|c| c.to_ascii_lowercase() == expected)
+                {
+                    continue;
+                }
+                bytes.extend_from_slice(text.as_bytes());
+            }
+            egui::Event::Paste(text) => {
+                swallow_text = None;
                 bytes.extend_from_slice(text.as_bytes());
             }
             egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                if let Some(macro_event) = macro_event(key, modifiers)
+                    && let Some(actions) = macros.resolve(&macro_event)
+                {
+                    for action in actions {
+                        if let Action::Send { text, newline } = action {
+                            bytes.extend_from_slice(text.as_bytes());
+                            if *newline {
+                                bytes.push(b'\r');
+                            }
+                        }
+                    }
+                    if !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.command
+                        && let Some(ch) = printable_key(key)
+                    {
+                        swallow_text = Some(ch.to_ascii_lowercase());
+                    } else {
+                        swallow_text = None;
+                    }
+                    continue;
+                }
+                swallow_text = None;
                 if let Some(seq) = encode_key(key, modifiers) {
                     bytes.extend_from_slice(&seq);
                 }
@@ -274,6 +319,88 @@ fn collect_input(ctx: &egui::Context, emulator: &mut TerminalEmulator) -> Vec<u8
         emulator.scroll_to_bottom();
     }
     bytes
+}
+
+/// Single printable character produced by a key name, used to swallow the
+/// matching text event when a macro intercepts a printable key.
+fn printable_key(key: egui::Key) -> Option<char> {
+    let mut chars = key.name().chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) if ch.is_ascii_alphanumeric() => Some(ch),
+        _ => None,
+    }
+}
+
+/// Translate an egui key press into the crossterm event shape used by
+/// `macros.toml` key chords.
+fn macro_event(key: egui::Key, modifiers: egui::Modifiers) -> Option<KeyEvent> {
+    let name = key.name();
+    let code = match name {
+        "Down" => KeyCode::Down,
+        "Left" => KeyCode::Left,
+        "Right" => KeyCode::Right,
+        "Up" => KeyCode::Up,
+        "Escape" => KeyCode::Esc,
+        "Tab" => KeyCode::Tab,
+        "Backspace" => KeyCode::Backspace,
+        "Enter" => KeyCode::Enter,
+        "Insert" => KeyCode::Insert,
+        "Delete" => KeyCode::Delete,
+        "Home" => KeyCode::Home,
+        "End" => KeyCode::End,
+        "PageUp" => KeyCode::PageUp,
+        "PageDown" => KeyCode::PageDown,
+        "Space" => KeyCode::Char(' '),
+        "Minus" => KeyCode::Char('-'),
+        "Period" => KeyCode::Char('.'),
+        "Plus" => KeyCode::Char('+'),
+        "Equals" => KeyCode::Char('='),
+        "Semicolon" => KeyCode::Char(';'),
+        "Backslash" => KeyCode::Char('\\'),
+        "Slash" => KeyCode::Char('/'),
+        "Pipe" => KeyCode::Char('|'),
+        "Questionmark" => KeyCode::Char('?'),
+        "Exclamationmark" => KeyCode::Char('!'),
+        "OpenBracket" => KeyCode::Char('['),
+        "CloseBracket" => KeyCode::Char(']'),
+        "Backtick" => KeyCode::Char('`'),
+        "Quote" => KeyCode::Char('\''),
+        "Comma" => KeyCode::Char(','),
+        "Colon" => KeyCode::Char(':'),
+        "OpenCurlyBracket" => KeyCode::Char('{'),
+        "CloseCurlyBracket" => KeyCode::Char('}'),
+        other => {
+            if let Some(digits) = other.strip_prefix('F')
+                && let Ok(number) = digits.parse::<u8>()
+                && (1..=12).contains(&number)
+            {
+                KeyCode::F(number)
+            } else {
+                let mut chars = other.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(ch), None) if ch.is_ascii_alphanumeric() => {
+                        KeyCode::Char(ch.to_ascii_lowercase())
+                    }
+                    _ => return None,
+                }
+            }
+        }
+    };
+
+    let mut mods = KeyModifiers::empty();
+    if modifiers.ctrl {
+        mods.insert(KeyModifiers::CONTROL);
+    }
+    if modifiers.alt {
+        mods.insert(KeyModifiers::ALT);
+    }
+    if modifiers.shift {
+        mods.insert(KeyModifiers::SHIFT);
+    }
+    if modifiers.command && !modifiers.ctrl {
+        mods.insert(KeyModifiers::SUPER);
+    }
+    Some(KeyEvent::new(code, mods))
 }
 
 /// Encode a key press as the escape sequence a terminal expects, or `None` for
