@@ -120,6 +120,14 @@ pub enum Icon {
     Database,
     Cloud,
     Globe,
+    Copy,
+    Paste,
+    Search,
+    Bolt,
+    Plug,
+    Eraser,
+    ChevronUp,
+    ChevronDown,
 }
 
 /// The ten points of a five-pointed star, clockwise from the top.
@@ -313,6 +321,57 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                     .collect();
                 painter.add(Shape::line(meridian, stroke));
             }
+        }
+        Icon::Copy => {
+            let back = Rect::from_min_max(p(-0.60, -0.60), p(0.28, 0.28));
+            let front = Rect::from_min_max(p(-0.28, -0.28), p(0.60, 0.60));
+            let radius = CornerRadius::same((r * 0.14).round().max(1.0) as u8);
+            painter.rect_stroke(back, radius, stroke, StrokeKind::Inside);
+            painter.rect_stroke(front, radius, stroke, StrokeKind::Inside);
+        }
+        Icon::Paste => {
+            let body = Rect::from_min_max(p(-0.52, -0.34), p(0.52, 0.66));
+            let radius = CornerRadius::same((r * 0.14).round().max(1.0) as u8);
+            painter.rect_stroke(body, radius, stroke, StrokeKind::Inside);
+            painter.line_segment([p(-0.52, -0.06), p(0.52, -0.06)], stroke);
+            painter.line_segment([p(-0.24, -0.58), p(0.24, -0.58)], stroke);
+            painter.line_segment([p(-0.24, -0.58), p(-0.24, -0.34)], stroke);
+            painter.line_segment([p(0.24, -0.58), p(0.24, -0.34)], stroke);
+        }
+        Icon::Search => {
+            painter.circle_stroke(p(-0.16, -0.16), r * 0.50, stroke);
+            painter.line_segment([p(0.22, 0.22), p(0.64, 0.64)], stroke);
+        }
+        Icon::Bolt => {
+            painter.add(Shape::convex_polygon(
+                vec![
+                    p(0.22, -0.72),
+                    p(-0.42, 0.06),
+                    p(-0.02, 0.06),
+                    p(-0.22, 0.72),
+                    p(0.44, -0.10),
+                    p(0.04, -0.10),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Plug => {
+            painter.circle_stroke(p(0.0, 0.06), r * 0.58, stroke);
+            painter.line_segment([p(0.0, 0.06), p(0.0, -0.62)], stroke);
+        }
+        Icon::Eraser => {
+            painter.add(Shape::closed_line(
+                vec![p(-0.62, 0.30), p(0.02, -0.62), p(0.62, -0.16), p(-0.02, 0.62)],
+                stroke,
+            ));
+            painter.line_segment([p(-0.32, 0.62), p(0.62, 0.62)], stroke);
+        }
+        Icon::ChevronUp => {
+            painter.add(Shape::line(vec![p(-0.46, 0.22), p(0.0, -0.28), p(0.46, 0.22)], stroke));
+        }
+        Icon::ChevronDown => {
+            painter.add(Shape::line(vec![p(-0.46, -0.22), p(0.0, 0.28), p(0.46, -0.22)], stroke));
         }
     }
 }

@@ -16,6 +16,7 @@ mod app;
 mod autostart;
 mod hosticon;
 mod icon;
+mod instance;
 mod session;
 mod terminal;
 mod theme;
@@ -33,7 +34,15 @@ use zackssh::config::{ConfigPaths, HostStore, KeyStore, Settings};
 fn main() -> eframe::Result {
     let args = Args::parse();
     let paths = resolve_paths(args.config_dir);
-    run_dashboard(paths, args.minimized)
+    let _ = paths.ensure_dirs();
+    // Single instance: a second launch asks the running copy to show itself and
+    // exits, so no duplicate window or tray icon appears.
+    let guard = match instance::InstanceGuard::acquire(paths.dir()) {
+        Ok(Some(guard)) => Some(guard),
+        Ok(None) => return Ok(()),
+        Err(_) => None,
+    };
+    run_dashboard(paths, args.minimized, guard)
 }
 
 /// Command-line options.
@@ -75,7 +84,11 @@ fn resolve_paths(config_dir: Option<PathBuf>) -> ConfigPaths {
 }
 
 /// Run the main window (persistent sidebar with hosts above sessions).
-fn run_dashboard(paths: ConfigPaths, minimized: bool) -> eframe::Result {
+fn run_dashboard(
+    paths: ConfigPaths,
+    minimized: bool,
+    guard: Option<instance::InstanceGuard>,
+) -> eframe::Result {
     let _ = paths.ensure_dirs();
     // Assign stable ids to any legacy entries before anything reads them.
     let _ = zackssh::config::migrate_dir(&paths);
@@ -99,7 +112,7 @@ fn run_dashboard(paths: ConfigPaths, minimized: bool) -> eframe::Result {
             .with_visible(!start_hidden),
         ..Default::default()
     };
-    let init = app::DashboardInit { paths, settings, hosts, keys };
+    let init = app::DashboardInit { paths, settings, hosts, keys, guard };
 
     eframe::run_native(
         "ZackSSH",

@@ -6346,6 +6346,7 @@ name = "zack-app"
 version = "0.16.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "eframe",
  "image",
  "minreq",

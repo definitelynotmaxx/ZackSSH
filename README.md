@@ -59,6 +59,11 @@
   overwritten). See [Keychain export/import](#keychain-exportimport-zackkey).
 - **A full terminal, not a text box.** 16/256/truecolor, bold, underline, reverse, cursor
   movement, alt screen, scroll regions, 5000-line scrollback, PTY resize on window resize.
+- **Mouse selection, copy/paste and a quick toolbar.** Click-drag to select (across the
+  scrollback), double-click for a word, triple-click for a line; `Ctrl+C` copies the selection
+  and never sends `SIGINT` (use **Send Break**), `Ctrl+Shift+C` always copies, `Ctrl+V` /
+  `Ctrl+Shift+V` paste with bracketed-paste support. A toolbar above the grid offers paste,
+  copy-all, clear scrollback, break, search, font size and disconnect/reconnect.
 - **Themes as plain TOML.** Three built-ins (`zack-dark`, `dracula`, `solarized-dark`), your
   own themes in `themes/*.toml`, optional per-host override.
 - **Self-update, signature-checked.** On every start (when enabled) ZackSSH asks GitHub for
@@ -580,11 +585,20 @@ contains commented steps showing where they would go.
 | Update popup **Update now** / **Skip this version** / **Later** | Download and install a newer release / never offer that version again / dismiss for this session |
 | Session **Reconnect** / **Close session** | On a dropped session: reconnect with the same config and PTY size, or close the session |
 | Session **Cancel** while connecting | Abort the connection attempt |
+| Terminal click-drag / double-click / triple-click | Select text (spans the scrollback) / select a word / select a line; a plain click clears the selection |
+| `Ctrl+C` with a selection | Copy the selection to the clipboard and send nothing to the remote |
+| `Ctrl+C` without a selection | No-op (no `SIGINT`/`ETX`; use **Send Break** instead) |
+| `Ctrl+Shift+C` | Always copy the current selection |
+| `Ctrl+V` / `Ctrl+Shift+V` | Paste the clipboard (bracketed when the remote enabled it) |
+| Terminal toolbar | Paste, copy entire terminal, clear scrollback, send break, search, font size +/−, disconnect/reconnect |
 | `Enter` in terminal auth prompt | Submit passphrase / password (masked field; `Esc` cancels) |
 | Mouse wheel in terminal | Scroll back / forward through the 5000-line scrollback |
 | Close the window with **Keep running in tray** on | Hide to the system tray; pick a host or **Quit** from the tray menu |
 
-The desktop app is a single process and single window. The dashboard lists saved hosts; every
+The desktop app is a single process and single window. A single-instance guard
+(`<config>/zackssh.lock`) means launching `zack-app.exe` again just asks the running copy to show
+itself and exits, so you never end up with a second window or a duplicate tray icon. The
+dashboard lists saved hosts; every
 session lives in the same window with its own Tokio task and PTY on one shared
 runtime. Opening a host starts connecting immediately; sessions keep running and
 processing output while you look at another session or hide the window to the tray. Tray host

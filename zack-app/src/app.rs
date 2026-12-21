@@ -15,7 +15,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout, Margin,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Layout, Margin,
     PointerButton, Pos2, Rect, ResizeDirection, Response, RichText, ScrollArea, Sense, Stroke,
     StrokeKind, Ui, UiBuilder, Vec2,
 };
@@ -66,6 +66,8 @@ pub struct DashboardInit {
     pub settings: Settings,
     pub hosts: Result<HostStore, String>,
     pub keys: Result<KeyStore, String>,
+    /// Single-instance guard held for the process lifetime.
+    pub guard: Option<crate::instance::InstanceGuard>,
 }
 
 /// Which hosts the dashboard grid shows.
@@ -361,6 +363,7 @@ pub struct ZackApp {
     keys: KeyStore,
     wallpaper: Option<egui::TextureHandle>,
     icons: crate::hosticon::HostIcons,
+    clipboard: terminal::SystemClipboard,
 
     filter: HostFilter,
     selected: Option<String>,
@@ -382,6 +385,8 @@ pub struct ZackApp {
     tray: Option<Tray>,
     tray_dirty: bool,
     tray_attempted: bool,
+    /// Single-instance guard; dropped before the updater restarts the process.
+    instance: Option<crate::instance::InstanceGuard>,
     quitting: bool,
     started: Instant,
 }
@@ -389,7 +394,7 @@ pub struct ZackApp {
 impl ZackApp {
     /// Build the app from state preloaded by the entry point.
     pub fn new(cc: &eframe::CreationContext<'_>, init: DashboardInit) -> anyhow::Result<Self> {
-        let DashboardInit { paths, settings, hosts, keys } = init;
+        let DashboardInit { paths, settings, hosts, keys, guard } = init;
         let themes = ThemeStore::load(&paths.themes_dir());
         let theme = themes.resolve(Some(&settings.theme)).clone();
         theme::install_fonts(&cc.egui_ctx);
@@ -463,6 +468,7 @@ impl ZackApp {
             keys: key_store,
             wallpaper,
             icons: crate::hosticon::HostIcons::new(icons_dir),
+            clipboard: terminal::SystemClipboard::new(),
             filter: HostFilter::All,
             selected: None,
             editor: None,
@@ -478,6 +484,7 @@ impl ZackApp {
             tray: None,
             tray_dirty: false,
             tray_attempted: false,
+            instance: guard,
             quitting: false,
             started: Instant::now(),
         };
@@ -550,6 +557,11 @@ impl ZackApp {
         }
 
         self.pump();
+
+        // A second launch asked this instance to show itself.
+        if self.instance.as_ref().is_some_and(crate::instance::InstanceGuard::take_show_request) {
+            self.show_window();
+        }
 
         self.updater.maybe_auto_check();
         let notices = self.updater.poll();
@@ -887,6 +899,8 @@ impl ZackApp {
             self.toast(format!("Could not save settings before restart: {err}"), ToastKind::Error);
             return;
         }
+        // Release the single-instance lock so the replacement can take it.
+        self.instance = None;
         match self.updater.perform_restart(path, version) {
             Ok(()) => {
                 self.quitting = true;
@@ -1888,10 +1902,16 @@ impl ZackApp {
         let mut reconnect = false;
         let mut close = false;
         let mut cancel = false;
+        let mut font_changed = None;
 
+        let macros = &self.macros;
+        let clipboard = &mut self.clipboard;
         let Some(session) = self.sessions.get_mut(index) else {
             return;
         };
+        if session.terminal.font_size != font_size {
+            session.terminal.font_size = font_size;
+        }
         let ended = matches!(session.state, SessionState::Ended { .. });
 
         ui.horizontal(|ui| {
@@ -1952,21 +1972,19 @@ impl ZackApp {
                 let radius = CornerRadius::same(Metrics::RADIUS_LG);
                 ui.painter().rect_filled(area, radius, palette.term_bg);
                 let inner = area.shrink2(Vec2::new(12.0, 10.0));
-                let font = FontId::monospace(font_size);
-                let mut output =
-                    terminal::TerminalOutput { input: Vec::new(), resize: None, focused: false };
-                let macros = &self.macros;
+                let mut output = terminal::TerminalOutput::default();
                 ui.scope_builder(
                     UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)),
                     |ui| {
                         output = terminal::show(
                             ui,
+                            &mut session.terminal,
                             &mut session.emulator,
                             &theme,
                             &palette,
-                            font,
                             focus_request,
                             macros,
+                            clipboard,
                         );
                     },
                 );
@@ -1984,6 +2002,13 @@ impl ZackApp {
                 if !output.input.is_empty() {
                     session.handle.input(output.input);
                 }
+                if output.disconnect {
+                    session.handle.disconnect();
+                }
+                if output.reconnect {
+                    reconnect = true;
+                }
+                font_changed = output.font_changed;
             }
             SessionState::Connecting | SessionState::Awaiting(_) => {
                 let mut cancel_clicked = false;
@@ -2069,6 +2094,12 @@ impl ZackApp {
             }
         }
 
+        if let Some(size) = font_changed {
+            self.settings.terminal_font_size = size;
+            if let Err(err) = self.settings.save(&self.paths.settings_file()) {
+                self.toast(format!("Could not save settings: {err}"), ToastKind::Error);
+            }
+        }
         if reconnect {
             self.reconnect(index);
         } else if close {
@@ -3125,6 +3156,10 @@ impl eframe::App for ZackApp {
         let pending = self.sessions.iter().any(AppSession::is_pending);
         if pending || !self.toasts.is_empty() || self.icons.is_loading() || self.updater.is_busy() {
             self.ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        // Poll the single-instance wake file even while otherwise idle.
+        if self.instance.is_some() {
+            self.ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
 }

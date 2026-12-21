@@ -13,6 +13,8 @@ use tokio::sync::mpsc;
 use zackssh::ssh::{AuthPromptKind, SessionConfig, SessionStage, SshEvent, SshSession};
 use zackssh::term::TerminalEmulator;
 
+use crate::terminal::TerminalState;
+
 /// A pending request for a secret (password or key passphrase).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthPrompt {
@@ -44,6 +46,8 @@ pub struct AppSession {
     pub theme: Option<String>,
     pub handle: SshSession,
     pub emulator: TerminalEmulator,
+    /// Persistent terminal UI state: selection, search and live font size.
+    pub terminal: TerminalState,
     pub stage: SessionStage,
     pub state: SessionState,
     /// The PTY size currently requested, as `(columns, rows)`.
@@ -69,6 +73,7 @@ impl AppSession {
             theme: None,
             handle,
             emulator: TerminalEmulator::new(rows, cols),
+            terminal: TerminalState::new(0.0),
             stage: SessionStage::Connecting,
             state: SessionState::Connecting,
             size: (cols, rows),

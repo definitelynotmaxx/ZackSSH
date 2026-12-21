@@ -9,6 +9,8 @@
 
 use std::num::NonZeroU16;
 
+use super::bracketed_paste::BracketedPaste;
+
 /// Maximum number of lines kept in the scrollback ring.
 pub const SCROLLBACK_LINES: usize = 5000;
 
@@ -21,6 +23,8 @@ pub struct TerminalEmulator {
     parser: vt100::Parser,
     rows: u16,
     cols: u16,
+    /// Tracks the remote's bracketed-paste mode.
+    bracketed: BracketedPaste,
 }
 
 impl TerminalEmulator {
@@ -30,12 +34,18 @@ impl TerminalEmulator {
         let rows = rows.max(1);
         let cols = cols.max(1);
         let parser = vt100::Parser::new(rows_nonzero(rows), rows_nonzero(cols), SCROLLBACK_LINES);
-        Self { parser, rows, cols }
+        Self { parser, rows, cols, bracketed: BracketedPaste::new() }
     }
 
     /// Feed raw bytes from the SSH channel into the emulator.
     pub fn process(&mut self, bytes: &[u8]) {
+        self.bracketed.feed(bytes);
         self.parser.process(bytes);
+    }
+
+    /// Whether the remote shell enabled bracketed paste.
+    pub fn bracketed_paste(&self) -> bool {
+        self.bracketed.is_active()
     }
 
     /// Current dimensions as `(rows, cols)`.
@@ -135,6 +145,68 @@ impl TerminalEmulator {
     pub fn set_scroll_offset(&mut self, offset: usize) {
         let clamped = offset.min(self.max_scroll_offset());
         self.parser.screen_mut().set_scrollback(clamped);
+    }
+
+    /// Total addressable lines: the scrollback history plus the visible screen.
+    pub fn total_lines(&self) -> usize {
+        self.scrollback_len() + usize::from(self.rows)
+    }
+
+    /// The absolute line currently shown at visible row 0.
+    pub fn top_line(&self) -> usize {
+        self.scrollback_len().saturating_sub(self.scroll_offset())
+    }
+
+    /// Run `f` with the view scrolled so that absolute line `line` is visible,
+    /// restoring the previous offset afterwards. Returns `None` when `line`
+    /// is outside the addressable range.
+    fn with_line<R>(&mut self, line: usize, f: impl FnOnce(&vt100::Screen, u16) -> R) -> Option<R> {
+        let scrollback = self.scrollback_len();
+        let (offset, row) = if line >= scrollback {
+            (0usize, line - scrollback)
+        } else {
+            (scrollback - line, 0usize)
+        };
+        if row >= usize::from(self.rows) {
+            return None;
+        }
+        let previous = self.scroll_offset();
+        self.parser.screen_mut().set_scrollback(offset);
+        let result = f(self.parser.screen(), row as u16);
+        self.parser.screen_mut().set_scrollback(previous);
+        Some(result)
+    }
+
+    /// The contents of absolute line `line`, as one string per column. Empty
+    /// cells become a single space; wide-character continuations become empty.
+    pub fn line_cells(&mut self, line: usize) -> Option<Vec<String>> {
+        let cols = self.cols;
+        self.with_line(line, |screen, row| {
+            (0..cols)
+                .map(|col| match screen.cell(row, col) {
+                    Some(cell) if cell.is_wide_continuation() => String::new(),
+                    Some(cell) if cell.has_contents() => cell.contents().to_owned(),
+                    _ => " ".to_owned(),
+                })
+                .collect()
+        })
+    }
+
+    /// Whether absolute line `line` continues onto the following line.
+    pub fn line_wrapped(&mut self, line: usize) -> bool {
+        self.with_line(line, |screen, row| screen.row_wrapped(row)).unwrap_or(false)
+    }
+
+    /// Drop the scrollback history while keeping the visible screen.
+    ///
+    /// `vt100` has no clear-scrollback API, so the visible screen is reproduced
+    /// through a fresh parser.
+    pub fn clear_scrollback(&mut self) {
+        let contents = self.parser.screen().contents_formatted();
+        let mut parser =
+            vt100::Parser::new(rows_nonzero(self.rows), rows_nonzero(self.cols), SCROLLBACK_LINES);
+        parser.process(contents.as_bytes());
+        self.parser = parser;
     }
 
     fn page_lines(&self) -> usize {
@@ -291,6 +363,35 @@ mod tests {
         assert_eq!(line(&emu, 1), "x3");
         assert_eq!(line(&emu, 2), "y");
         assert_eq!(line(&emu, 3), "z");
+    }
+
+    #[test]
+    fn clear_scrollback_keeps_the_visible_screen() {
+        let mut emu = emulator(3, 20, "");
+        for i in 0..10 {
+            emu.process(format!("row {i}\r\n").as_bytes());
+        }
+        assert!(emu.scrollback_len() > 0);
+        let before = emu.screen().contents();
+
+        emu.clear_scrollback();
+        assert_eq!(emu.scrollback_len(), 0);
+        assert_eq!(emu.scroll_offset(), 0);
+        assert_eq!(emu.screen().contents(), before, "the visible screen is preserved");
+    }
+
+    #[test]
+    fn total_lines_covers_scrollback_and_screen() {
+        let mut emu = emulator(3, 10, "");
+        for i in 0..6 {
+            emu.process(format!("l{i}\r\n").as_bytes());
+        }
+        assert!(emu.total_lines() > usize::from(emu.rows()), "history adds lines");
+        // Absolute line 0 is the oldest stored line and can be read back.
+        assert_eq!(
+            emu.line_cells(0).map(|c| c.join("").trim_end().to_owned()).as_deref(),
+            Some("l0")
+        );
     }
 
     #[test]
