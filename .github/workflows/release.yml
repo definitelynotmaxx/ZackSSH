@@ -12,8 +12,9 @@ name: release
 #   * tag          = semver, `vX.Y.Z` (or `vX.Y`, padded to `X.Y.0`)
 #   * release body = the Markdown release notes shown in the update popup,
 #                    taken verbatim from the *annotated* tag message
-#                    (`git tag -a vX.Y.Z -F notes.md`). Lightweight tags fall
-#                    back to a one-line stub.
+#                    (`git tag -a vX.Y.Z -F notes.md`), read back through the
+#                    GitHub API so it never depends on the checkout's fetch
+#                    depth. Lightweight tags fall back to a one-line stub.
 #   * asset name   = `zackssh-<target-triple>[.exe]`
 #   * signature    = `zackssh-<target-triple>[.exe].sig` (lowercase hex Ed25519)
 #
@@ -60,10 +61,29 @@ jobs:
 
       - name: Extract the release notes from the tag
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          # Annotated tags carry their message; lightweight tags yield nothing.
-          $notes = git tag -l --format='%(contents)' "$tag"
+          $api = "https://api.github.com/repos/${{ github.repository }}"
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            "User-Agent"  = "zackssh-release"
+            Accept        = "application/vnd.github+json"
+          }
+          # Read the *tag object* through the API: an annotated tag exposes its
+          # message, a lightweight tag resolves straight to the commit and
+          # yields nothing.
+          $notes = ""
+          try {
+            $ref = Invoke-RestMethod -Headers $headers "$api/git/ref/tags/$tag"
+            if ($ref.object.type -eq "tag") {
+              $obj = Invoke-RestMethod -Headers $headers "$api/git/tags/$($ref.object.sha)"
+              $notes = $obj.message
+            }
+          } catch {
+            Write-Warning "Could not read the tag object for '$tag': $_"
+          }
           if ([string]::IsNullOrWhiteSpace($notes)) {
             $notes = "ZackSSH ${{ steps.version.outputs.version }}"
           }
