@@ -10,7 +10,10 @@ name: release
 #
 # Release conventions the client relies on:
 #   * tag          = semver, `vX.Y.Z` (or `vX.Y`, padded to `X.Y.0`)
-#   * release body = the Markdown release notes shown in the update popup
+#   * release body = the Markdown release notes shown in the update popup,
+#                    taken verbatim from the *annotated* tag message
+#                    (`git tag -a vX.Y.Z -F notes.md`). Lightweight tags fall
+#                    back to a one-line stub.
 #   * asset name   = `zackssh-<target-triple>[.exe]`
 #   * signature    = `zackssh-<target-triple>[.exe].sig` (lowercase hex Ed25519)
 #
@@ -54,6 +57,21 @@ jobs:
           $version = ($parts[0..2] -join '.')
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Extract the release notes from the tag
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          # Annotated tags carry their message; lightweight tags yield nothing.
+          $notes = git tag -l --format='%(contents)' "$tag"
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "ZackSSH ${{ steps.version.outputs.version }}"
+          }
+          # Normalise CRLF -> LF so the Markdown renders the same everywhere.
+          $notes = $notes -replace "`r`n", "`n"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Set-Content -Path out/RELEASE_NOTES.md -Value $notes -Encoding utf8
+          Write-Host "Release notes:"; Get-Content out/RELEASE_NOTES.md
 
       - name: Stamp the version into zack-app
         shell: pwsh
@@ -106,7 +124,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ZackSSH ${{ steps.version.outputs.version }}
-          generate_release_notes: true
+          body_path: out/RELEASE_NOTES.md
           draft: false
           prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
           files: |
