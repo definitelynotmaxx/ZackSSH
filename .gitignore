@@ -4,3 +4,6 @@
 
 # Generated Linux packaging assets (scripts/generate-icons.sh).
 /packaging/build
+
+# Cache for packaging/flatpak/update-cargo-sources.sh.
+/.cache

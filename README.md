@@ -870,9 +870,18 @@ window class set by `with_app_id("zackssh")` in `zack-app/src/main.rs`.
 
 **Flatpak** uses the reverse-DNS id `com.zackssh.ZackSSH`, which must match the
 `.desktop` file name, the AppStream `<id>` and the installed icon name. The
-manifest in `packaging/flatpak/com.zackssh.ZackSSH.yml` needs the vendored
-crates (`flatpak-cargo-generator Cargo.lock -o cargo-sources.json`) before it
-can build offline.
+manifest in `packaging/flatpak/com.zackssh.ZackSSH.yml` builds offline from the
+committed `packaging/flatpak/cargo-sources.json`, which vendors every crates.io
+dependency:
+
+```sh
+packaging/flatpak/update-cargo-sources.sh   # regenerate after Cargo.lock changes
+flatpak-builder --user --install --force-clean build-dir \
+  packaging/flatpak/com.zackssh.ZackSSH.yml
+```
+
+CI (`.github/workflows/linux.yml`) runs `packaging/flatpak/check-cargo-sources.py`,
+which fails when `cargo-sources.json` and `Cargo.lock` drift apart.
 
 **Validation** runs in CI on every push/PR (`.github/workflows/linux.yml`) and
 before a release:

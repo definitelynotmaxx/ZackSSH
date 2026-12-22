@@ -7,14 +7,14 @@
 # Flatpak derives all three from `app-id`, which is why the packaging files use
 # the reverse-DNS name instead of the plain `zackssh` used by the .deb/AppImage.
 #
-# Build (after generating the vendored crates):
-#   flatpak-cargo-generator Cargo.lock -o cargo-sources.json
+# Build:
+#   packaging/flatpak/update-cargo-sources.sh   # refresh the vendored crates
 #   flatpak-builder --user --install --force-clean build-dir com.zackssh.ZackSSH.yml
 #
-# TODO: the `cargo-sources.json` file referenced below is required for the
-# offline Rust build; generate it with flatpak-cargo-generator (from
-# https://github.com/flatpak/flatpak-builder-tools) and commit it, then
-# uncomment the source entry.
+# cargo-sources.json vendors every crates.io dependency so the Rust build runs
+# offline. Regenerate it with packaging/flatpak/update-cargo-sources.sh whenever
+# Cargo.lock changes; CI (`.github/workflows/linux.yml`) fails when the vendored
+# set and Cargo.lock drift apart.
 app-id: com.zackssh.ZackSSH
 runtime: org.freedesktop.Platform
 runtime-version: '24.08'
@@ -54,4 +54,6 @@ modules:
       # For Flathub, replace this with a `type: git` source pinned to the tag.
       - type: dir
         path: .
-      # - cargo-sources.json
+      # Vendored crates.io dependencies for the offline `cargo --offline` build.
+      # Generated from Cargo.lock; see packaging/flatpak/update-cargo-sources.sh.
+      - cargo-sources.json

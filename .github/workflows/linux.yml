@@ -37,3 +37,6 @@ jobs:
 
       - name: Validate the desktop entry and AppStream metadata
         run: scripts/validate-linux.sh
+
+      - name: Check the Flatpak vendored sources are in sync
+        run: python3 packaging/flatpak/check-cargo-sources.py
