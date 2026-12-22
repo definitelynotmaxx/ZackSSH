@@ -25,7 +25,7 @@ fi
 
 if command -v appstreamcli >/dev/null 2>&1; then
   for f in \
-    "$root/packaging/linux/zackssh.metainfo.xml" \
+    "$root/packaging/linux/com.zackssh.ZackSSH.metainfo.xml" \
     "$root/packaging/flatpak/com.zackssh.ZackSSH.metainfo.xml"
   do
     echo "== appstreamcli validate $(basename "$f")"

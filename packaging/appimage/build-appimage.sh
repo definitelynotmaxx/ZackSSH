@@ -6,7 +6,7 @@
 #   AppDir/usr/bin/zackssh                        the GUI binary
 #   AppDir/usr/bin/zack                          the CLI (when built)
 #   AppDir/usr/share/applications/zackssh.desktop
-#   AppDir/usr/share/metainfo/zackssh.metainfo.xml
+#   AppDir/usr/share/metainfo/com.zackssh.ZackSSH.metainfo.xml
 #   AppDir/usr/share/icons/hicolor/...           the generated icon set
 #   AppDir/zackssh.desktop, AppDir/zackssh.png, AppDir/AppRun
 #
@@ -58,7 +58,7 @@ if [ -x target/release/zack ]; then
   install -Dm755 target/release/zack "$appdir/usr/bin/zack"
 fi
 install -Dm644 packaging/linux/zackssh.desktop      "$appdir/usr/share/applications/zackssh.desktop"
-install -Dm644 packaging/linux/zackssh.metainfo.xml "$appdir/usr/share/metainfo/zackssh.metainfo.xml"
+install -Dm644 packaging/linux/com.zackssh.ZackSSH.metainfo.xml "$appdir/usr/share/metainfo/com.zackssh.ZackSSH.metainfo.xml"
 
 # Icon set inside the AppDir; also the source icon for linuxdeploy.
 scripts/generate-icons.sh --prefix "$appdir/usr"

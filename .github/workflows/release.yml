@@ -205,7 +205,7 @@ jobs:
       - name: Stamp the version into the AppStream metadata
         run: |
           today=$(date -u +%F)
-          for f in packaging/linux/zackssh.metainfo.xml \
+          for f in packaging/linux/com.zackssh.ZackSSH.metainfo.xml \
                    packaging/flatpak/com.zackssh.ZackSSH.metainfo.xml; do
             sed -i -E "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"${{ steps.version.outputs.version }}\" date=\"$today\"/>|" "$f"
           done

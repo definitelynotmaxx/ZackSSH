@@ -6,7 +6,7 @@
 #   /usr/bin/zackssh                            the GUI binary
 #   /usr/bin/zack                               the CLI (when built)
 #   /usr/share/applications/zackssh.desktop
-#   /usr/share/metainfo/zackssh.metainfo.xml
+#   /usr/share/metainfo/com.zackssh.ZackSSH.metainfo.xml
 #   /usr/share/icons/hicolor/...                the generated icon set
 #
 # The hicolor tree is produced by scripts/generate-icons.sh from the master
@@ -48,7 +48,7 @@ if [ -x target/release/zack ]; then
   install -Dm755 target/release/zack "$stage/usr/bin/zack"
 fi
 install -Dm644 packaging/linux/zackssh.desktop      "$stage/usr/share/applications/zackssh.desktop"
-install -Dm644 packaging/linux/zackssh.metainfo.xml "$stage/usr/share/metainfo/zackssh.metainfo.xml"
+install -Dm644 packaging/linux/com.zackssh.ZackSSH.metainfo.xml "$stage/usr/share/metainfo/com.zackssh.ZackSSH.metainfo.xml"
 install -Dm644 README.md                            "$stage/usr/share/doc/$pkg/README.md"
 
 # Icon set -> /usr/share/icons/hicolor (single source of truth: the master SVG).
