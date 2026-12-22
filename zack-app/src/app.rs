@@ -38,6 +38,12 @@ use crate::updater::Version;
 use crate::updater::ui::{Notice as UpdateNotice, UpdateUi};
 use crate::widgets::{self, ButtonStyle, Icon};
 
+use crate::plugins::manager::{Effect, PluginNotice};
+use crate::plugins::runtime::HostInfo;
+use crate::plugins::ui as plugin_ui;
+use crate::plugins::{PluginManager, PluginsUi};
+use zackssh::plugins::{PluginLimits, PluginPaths};
+
 /// How long a toast stays on screen, in seconds.
 const TOAST_TTL: f64 = 4.5;
 
@@ -228,6 +234,7 @@ enum SettingsTab {
     General,
     KeyCommands,
     Keychain,
+    Plugins,
 }
 
 /// Editable row of the key commands tab.
@@ -382,6 +389,9 @@ pub struct ZackApp {
 
     updater: UpdateUi,
 
+    plugins: PluginManager,
+    plugins_ui: PluginsUi,
+
     tray: Option<Tray>,
     tray_dirty: bool,
     tray_attempted: bool,
@@ -451,6 +461,8 @@ impl ZackApp {
             .as_deref()
             .and_then(|text| zackssh::updater::check::parse_version(text).ok());
         let updater = UpdateUi::new(paths.dir(), current_version, settings.auto_update, skipped);
+        let plugins =
+            PluginManager::new(PluginPaths::new(paths.dir()), PluginLimits::default(), None);
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             paths,
@@ -481,6 +493,8 @@ impl ZackApp {
             toasts: Vec::new(),
             action: None,
             updater,
+            plugins,
+            plugins_ui: PluginsUi::new(),
             tray: None,
             tray_dirty: false,
             tray_attempted: false,
@@ -567,6 +581,8 @@ impl ZackApp {
         let notices = self.updater.poll();
         self.handle_update_notices(notices);
 
+        self.poll_plugins();
+
         for command in tray::poll() {
             match command {
                 TrayCommand::Open => self.show_window(),
@@ -616,6 +632,62 @@ impl ZackApp {
         }
     }
 
+    // -- plugins ----------------------------------------------------------
+
+    /// Drain the plugin manager's background work and apply its side effects.
+    ///
+    /// Runs every frame (even while hidden in the tray, so plugins keep
+    /// working): toasts are surfaced, clipboard/notification effects applied,
+    /// and `on_load` is called on any newly runnable plugin.
+    fn poll_plugins(&mut self) {
+        let notices = self.plugins.poll();
+        self.handle_plugin_notices(notices);
+
+        for effect in self.plugins.take_effects() {
+            match effect {
+                Effect::Clipboard(text) => {
+                    terminal::ClipboardAccess::set_text(&mut self.clipboard, &text);
+                }
+                Effect::Notify { title, body } => {
+                    let text = if body.is_empty() { title } else { format!("{title}: {body}") };
+                    self.toast(text, ToastKind::Info);
+                }
+            }
+        }
+
+        let infos = self.host_infos();
+        self.plugins.load_enabled(&infos);
+    }
+
+    /// Turn plugin notices into toasts.
+    fn handle_plugin_notices(&mut self, notices: Vec<PluginNotice>) {
+        for notice in notices {
+            match notice {
+                PluginNotice::Info(text) => self.toast(text, ToastKind::Info),
+                PluginNotice::Error(text) => self.toast(text, ToastKind::Error),
+                PluginNotice::Disabled { name, reason } => {
+                    self.toast(reason.message(&name), ToastKind::Error);
+                }
+            }
+        }
+    }
+
+    /// A secret-free snapshot of the saved hosts, for the `hosts:read`
+    /// capability. Never includes passwords or key material.
+    fn host_infos(&self) -> Vec<HostInfo> {
+        self.hosts
+            .hosts()
+            .iter()
+            .map(|host| HostInfo {
+                name: host.name.clone(),
+                address: host.address.clone(),
+                port: host.port,
+                user: host.user.clone(),
+                auth: host.auth.kind().to_owned(),
+            })
+            .collect()
+    }
+
     fn connect_host(&mut self, name: &str) {
         let Some(host) = self.hosts.get(name).cloned() else {
             self.toast(format!("Host \"{name}\" no longer exists"), ToastKind::Error);
@@ -655,6 +727,7 @@ impl ZackApp {
         self.sessions.push(session);
         self.active = Some(self.sessions.len() - 1);
         self.focus_terminal = true;
+        self.plugins.notify_connect(&config.name);
     }
 
     fn reconnect(&mut self, index: usize) {
@@ -685,6 +758,7 @@ impl ZackApp {
         }
         let session = self.sessions.remove(index);
         session.handle.disconnect();
+        self.plugins.notify_disconnect(&session.name);
         match self.active {
             Some(active) if active == index => {
                 self.active = if self.sessions.is_empty() {
@@ -1302,6 +1376,38 @@ impl ZackApp {
             Rect::from_min_max(Pos2::new(rect.right() - controls_width, rect.top()), rect.max);
         let maximized = Self::is_maximized(&self.ctx);
         let mut window_action = None;
+
+        // Plugin toolbar buttons, right-aligned just before the window controls.
+        let infos = self.host_infos();
+        let toolbars = self.plugins.render_toolbars(&infos);
+        let mut toolbar_click: Option<(String, String)> = None;
+        if !toolbars.is_empty() {
+            let right = controls_rect.left() - 10.0;
+            let left = (right - 360.0).max(drag_rect.left() + 180.0);
+            if right > left {
+                let strip = Rect::from_min_max(
+                    Pos2::new(left, rect.top()),
+                    Pos2::new(right, rect.bottom()),
+                );
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(strip).layout(Layout::right_to_left(Align::Center)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for button in &toolbars {
+                            let response =
+                                widgets::button(ui, &button.label, ButtonStyle::Ghost, &palette);
+                            if response.on_hover_text(&button.name).clicked() {
+                                toolbar_click = Some((button.id.clone(), button.button_id.clone()));
+                            }
+                        }
+                    },
+                );
+            }
+        }
+        if let Some((id, button_id)) = toolbar_click {
+            self.plugins.toolbar_click(&id, &button_id);
+        }
+
         ui.scope_builder(
             UiBuilder::new().max_rect(controls_rect).layout(Layout::left_to_right(Align::Center)),
             |ui| {
@@ -1409,8 +1515,64 @@ impl ZackApp {
                 let hosts_rect =
                     Rect::from_min_size(area.min, Vec2::new(area.width(), hosts_height));
                 let sessions_top = (hosts_rect.bottom() + 12.0).min(area.bottom());
-                let sessions_rect =
+                let below_hosts =
                     Rect::from_min_max(Pos2::new(area.left(), sessions_top), area.max);
+
+                // Plugin sidebar panels occupy a bounded strip above the
+                // sessions, so a chatty plugin cannot push sessions off-screen.
+                let infos = self.host_infos();
+                let panels = self.plugins.render_panels(&infos);
+                let panels_height = if panels.is_empty() {
+                    0.0
+                } else {
+                    (below_hosts.height() * 0.35).clamp(64.0, 220.0)
+                };
+                let panels_rect = Rect::from_min_size(
+                    below_hosts.min,
+                    Vec2::new(below_hosts.width(), panels_height),
+                );
+                let sessions_rect = Rect::from_min_max(
+                    Pos2::new(below_hosts.left(), below_hosts.top() + panels_height),
+                    below_hosts.max,
+                );
+
+                if !panels.is_empty() {
+                    ui.scope_builder(
+                        UiBuilder::new().max_rect(panels_rect).layout(Layout::top_down(Align::Min)),
+                        |ui| {
+                            let (line, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 1.0),
+                                Sense::hover(),
+                            );
+                            ui.painter().hline(
+                                line.x_range(),
+                                line.center().y,
+                                Stroke::new(1.0, palette.border),
+                            );
+                            ui.add_space(6.0);
+                            ScrollArea::vertical()
+                                .id_salt("zack-sidebar-plugins")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 8.0;
+                                    for panel in &panels {
+                                        widgets::section_label(
+                                            ui,
+                                            &panel.name.to_uppercase(),
+                                            &palette,
+                                        );
+                                        ui.add_space(2.0);
+                                        plugin_ui::render_panel(
+                                            ui,
+                                            panel,
+                                            &mut self.plugins,
+                                            &palette,
+                                        );
+                                    }
+                                });
+                        },
+                    );
+                }
 
                 ui.scope_builder(
                     UiBuilder::new().max_rect(hosts_rect).layout(Layout::top_down(Align::Min)),
@@ -2202,6 +2364,7 @@ impl ZackApp {
         let palette = self.palette;
         let notices = self.updater.show(&ctx, &palette);
         self.handle_update_notices(notices);
+        self.plugins_ui.consent_modal(&ctx, &mut self.plugins, &palette);
     }
 
     fn modal_frame(palette: &Palette) -> Frame {
@@ -2319,7 +2482,7 @@ impl ZackApp {
                 );
                 ui.add_space(4.0);
                 ui.allocate_ui_with_layout(
-                    Vec2::new(440.0, 36.0),
+                    Vec2::new(560.0, 36.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         widgets::segmented(
@@ -2329,6 +2492,7 @@ impl ZackApp {
                                 (SettingsTab::General, "General"),
                                 (SettingsTab::KeyCommands, "Key commands"),
                                 (SettingsTab::Keychain, "Keychain"),
+                                (SettingsTab::Plugins, "Plugins"),
                             ],
                             &palette,
                         );
@@ -2812,6 +2976,9 @@ impl ZackApp {
                                     );
                                 }
                             }
+                            SettingsTab::Plugins => {
+                                self.plugins_ui.tab(ui, &mut self.plugins, &palette);
+                            }
                         }
                     });
 
@@ -3154,7 +3321,12 @@ impl eframe::App for ZackApp {
             self.dispatch(action);
         }
         let pending = self.sessions.iter().any(AppSession::is_pending);
-        if pending || !self.toasts.is_empty() || self.icons.is_loading() || self.updater.is_busy() {
+        if pending
+            || !self.toasts.is_empty()
+            || self.icons.is_loading()
+            || self.updater.is_busy()
+            || self.plugins.is_busy()
+        {
             self.ctx.request_repaint_after(Duration::from_millis(100));
         }
         // Poll the single-instance wake file even while otherwise idle.

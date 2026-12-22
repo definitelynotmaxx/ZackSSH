@@ -17,6 +17,7 @@ mod autostart;
 mod hosticon;
 mod icon;
 mod instance;
+mod plugins;
 mod session;
 mod terminal;
 mod theme;
