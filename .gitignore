@@ -1,3 +1,6 @@
 /target
 **/*.rs.bk
 *.log
+
+# Generated Linux packaging assets (scripts/generate-icons.sh).
+/packaging/build

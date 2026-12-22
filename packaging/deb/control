@@ -1,0 +1,16 @@
+Package: zackssh
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: definitelynotmaxx <definitelynotmaxx@users.noreply.github.com>
+Section: net
+Priority: optional
+Homepage: https://github.com/definitelynotmaxx/ZackSSH
+Depends: @DEPENDS@
+Installed-Size: @INSTALLED_SIZE@
+Description: Modern SSH client
+ ZackSSH is a fast, modern SSH client with a native desktop interface and a
+ scriptable terminal. It keeps saved hosts, sessions, macros and keys in a
+ single config directory and can update itself from signed releases.
+ .
+ This package installs the desktop application (zackssh) together with its
+ hicolor icon set and the AppStream metadata.

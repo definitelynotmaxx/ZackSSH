@@ -136,6 +136,34 @@ Or install just the CLI into `~/.cargo/bin`:
 cargo install --path .
 ```
 
+### Linux packages (deb, AppImage, Flatpak)
+
+Linux artefacts are built by the release workflow and attached to every
+[release](https://github.com/definitelynotmaxx/ZackSSH/releases/latest):
+
+| Artefact | What it is |
+|---|---|
+| `zackssh_<version>-1_<arch>.deb` | Debian/Ubuntu package: installs `zackssh`, the hicolor icon set and the AppStream metadata. |
+| `ZackSSH-<version>-x86_64.AppImage` | Self-contained bundle: `chmod +x` and run. |
+
+```sh
+sudo apt install ./zackssh_0.17.0-1_amd64.deb   # .deb
+./ZackSSH-0.17.0-x86_64.AppImage                # AppImage
+```
+
+Both resolve their icon through the FreeDesktop hicolor theme (`Icon=zackssh`),
+so the app shows up correctly in the GNOME dock, the KDE task bar and Alt-Tab.
+A Flatpak manifest is provided in `packaging/flatpak/` for a Flathub build.
+
+Build the Linux packages locally:
+
+```sh
+cargo build --workspace --release
+scripts/generate-icons.sh             # master SVG -> hicolor PNGs
+packaging/deb/build-deb.sh            # -> target/deb/zackssh_*.deb
+packaging/appimage/build-appimage.sh  # -> target/appimage/*.AppImage
+```
+
 ---
 
 ## Quickstart
@@ -545,6 +573,11 @@ a tag (`v0.17.0`, or the legacy two-component `V0.17`) runs the job, which:
 4. also publishes the legacy `zack-app.exe` / `zack-app.exe.sig` names, and
 5. creates the GitHub release with auto-generated notes.
 
+A second `linux` job then builds the `.deb` and the AppImage, validates the
+desktop entry and AppStream metadata, and attaches those artefacts to the same
+release. Its icons come from the master SVG — see
+[Linux icon and desktop integration](#linux-icon-and-desktop-integration).
+
 **Signing key setup (one-time):**
 
 ```sh
@@ -803,6 +836,63 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps
 The script builds the workspace in release mode, copies both binaries into `dist\`,
 regenerates the icon and wizard artwork (`installer\make-icon.ps1`) and invokes `ISCC.exe`
 (set `$env:ISCC` if Inno Setup is not in a standard location).
+
+### Linux icon and desktop integration
+
+Every Linux icon is generated from one master SVG, `assets/icon/zackssh.svg`
+(with `assets/icon/zackssh-symbolic.svg` for tray/panel contexts):
+
+```sh
+scripts/generate-icons.sh [--prefix DIR] [--app-id ID]
+```
+
+It rasterises the master into the FreeDesktop hicolor sizes (16, 24, 32, 48,
+64, 128, 256, 512) using **resvg**, falling back to **inkscape** or
+**rsvg-convert**, and writes:
+
+```
+share/icons/hicolor/<size>x<size>/apps/zackssh.png
+share/icons/hicolor/scalable/apps/zackssh.svg
+share/icons/hicolor/symbolic/apps/zackssh-symbolic.svg
+```
+
+The packaging files install these paths unchanged:
+
+| Format | Icons | Desktop entry | Extra |
+|---|---|---|---|
+| `.deb` | `/usr/share/icons/hicolor/...` | `/usr/share/applications/zackssh.desktop` | `postinst` runs `gtk-update-icon-cache -f -t /usr/share/icons/hicolor` |
+| AppImage | AppDir `usr/share/icons/hicolor/...` + root `zackssh.png` | AppDir root `zackssh.desktop` | `packaging/appimage/AppRun` |
+| Flatpak | `/app/share/icons/hicolor/.../com.zackssh.ZackSSH.*` | `/app/share/applications/com.zackssh.ZackSSH.desktop` | `packaging/flatpak/com.zackssh.ZackSSH.metainfo.xml` |
+
+The `.desktop` entry uses `Icon=zackssh` (no path, no extension) so the desktop
+resolves it through the hicolor theme, and `StartupWMClass=zackssh` to match the
+window class set by `with_app_id("zackssh")` in `zack-app/src/main.rs`.
+
+**Flatpak** uses the reverse-DNS id `com.zackssh.ZackSSH`, which must match the
+`.desktop` file name, the AppStream `<id>` and the installed icon name. The
+manifest in `packaging/flatpak/com.zackssh.ZackSSH.yml` needs the vendored
+crates (`flatpak-cargo-generator Cargo.lock -o cargo-sources.json`) before it
+can build offline.
+
+**Validation** runs in CI on every push/PR (`.github/workflows/linux.yml`) and
+before a release:
+
+```sh
+scripts/validate-linux.sh
+```
+
+It runs `desktop-file-validate` on the `.desktop` files and
+`appstreamcli validate --no-net` on the AppStream metadata.
+
+### Linux release checklist
+
+The automated `linux` job covers icon generation, the `.desktop`/AppStream
+validation, the `.deb` and the AppImage. One step cannot be automated — eyeball
+the icon after installing a build:
+
+- [ ] Icon shows in the GNOME dock / overview
+- [ ] Icon shows in the KDE task bar (Plasma) and the Alt-Tab switcher
+- [ ] The window groups with the launcher icon (no second, generic icon)
 
 ---
 

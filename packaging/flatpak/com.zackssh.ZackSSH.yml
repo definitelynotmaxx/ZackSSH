@@ -1,0 +1,57 @@
+# Flatpak manifest for ZackSSH.
+#
+# The application id is com.zackssh.ZackSSH and it must stay in lock-step with:
+#   * the .desktop file name  (packaging/flatpak/com.zackssh.ZackSSH.desktop)
+#   * the AppStream id        (packaging/flatpak/com.zackssh.ZackSSH.metainfo.xml)
+#   * the installed icon name (com.zackssh.ZackSSH.png / .svg)
+# Flatpak derives all three from `app-id`, which is why the packaging files use
+# the reverse-DNS name instead of the plain `zackssh` used by the .deb/AppImage.
+#
+# Build (after generating the vendored crates):
+#   flatpak-cargo-generator Cargo.lock -o cargo-sources.json
+#   flatpak-builder --user --install --force-clean build-dir com.zackssh.ZackSSH.yml
+#
+# TODO: the `cargo-sources.json` file referenced below is required for the
+# offline Rust build; generate it with flatpak-cargo-generator (from
+# https://github.com/flatpak/flatpak-builder-tools) and commit it, then
+# uncomment the source entry.
+app-id: com.zackssh.ZackSSH
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: zackssh
+
+finish-args:
+  # Networking is the whole point of the app.
+  - --share=network
+  # eframe/glow renders with OpenGL and needs the GPU device node.
+  - --device=dri
+  # X11 shared memory (harmless under Wayland) and both display sockets.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Reach the user's ssh-agent for agent authentication.
+  - --socket=ssh-auth
+
+modules:
+  - name: zackssh
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/zackssh/cargo
+    build-commands:
+      - cargo --offline build --release --workspace
+      - install -Dm755 target/release/zack-app /app/bin/zackssh
+      - install -Dm755 target/release/zack /app/bin/zack
+      - install -Dm644 packaging/flatpak/com.zackssh.ZackSSH.desktop /app/share/applications/com.zackssh.ZackSSH.desktop
+      - install -Dm644 packaging/flatpak/com.zackssh.ZackSSH.metainfo.xml /app/share/metainfo/com.zackssh.ZackSSH.metainfo.xml
+      # Icons are generated from the master SVG and installed under the app id.
+      - bash scripts/generate-icons.sh --prefix /app --app-id com.zackssh.ZackSSH
+    sources:
+      # For Flathub, replace this with a `type: git` source pinned to the tag.
+      - type: dir
+        path: .
+      # - cargo-sources.json

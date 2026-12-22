@@ -1,0 +1,8 @@
+# Linux packaging assets must keep LF endings: shell scripts run on Linux and
+# .desktop files are parsed by the FreeDesktop tools. core.autocrlf=true on
+# Windows would otherwise rewrite them to CRLF on checkout.
+*.sh text eol=lf
+*.desktop text eol=lf
+*.metainfo.xml text eol=lf
+*.yml text eol=lf
+packaging/** text eol=lf

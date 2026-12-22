@@ -1,0 +1,39 @@
+name: linux
+
+# Validate the Linux desktop integration on every push and pull request. The
+# packaging itself (.deb + AppImage) runs in release.yml when a tag is pushed;
+# this workflow is the fast CI check for the .desktop file, the AppStream
+# metadata and the generated hicolor icon set.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            desktop-file-utils appstream librsvg2-bin
+
+      - name: Generate the Linux icon set
+        run: scripts/generate-icons.sh
+
+      - name: Check the generated hicolor tree
+        run: |
+          for size in 16 24 32 48 64 128 256 512; do
+            test -f "packaging/build/root/share/icons/hicolor/${size}x${size}/apps/zackssh.png"
+          done
+          test -f packaging/build/root/share/icons/hicolor/scalable/apps/zackssh.svg
+          test -f packaging/build/root/share/icons/hicolor/symbolic/apps/zackssh-symbolic.svg
+
+      - name: Validate the desktop entry and AppStream metadata
+        run: scripts/validate-linux.sh

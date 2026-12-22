@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ZackSSH - master application icon (source of truth).
+
+  This is the single icon that every Linux artefact is generated from:
+  scripts/generate-icons.sh rasterises it into the FreeDesktop hicolor
+  sizes, and the packaging files (deb, AppImage, Flatpak) install the
+  results. Keep the geometry in sync with the runtime icon in
+  zack-app/src/icon.rs, which paints the exact same shape.
+
+  Colours match zack-app/src/theme.rs: the accent tile is #7aa2f7 and the
+  prompt glyph is #121520.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"
+     viewBox="0 0 64 64" role="img" aria-label="ZackSSH">
+  <title>ZackSSH</title>
+
+  <!-- Rounded tile: a 56x56 square with 14px corners, centred in the canvas. -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#7aa2f7"/>
+
+  <!-- Terminal prompt: a ">" chevron and a "_" underscore. -->
+  <g fill="none" stroke="#121520" stroke-width="6"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 22 L31 32 L20 42"/>
+    <path d="M35 42 H45"/>
+  </g>
+</svg>

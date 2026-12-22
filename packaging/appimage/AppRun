@@ -1,0 +1,14 @@
+#!/bin/sh
+# AppRun entry point for the ZackSSH AppImage.
+#
+# linuxdeploy rewrites the rpath of the bundled binaries to $ORIGIN/../lib, so
+# the libraries it deploys are found without LD_LIBRARY_PATH. Here we only make
+# the bundled data directories visible and then hand over to the GUI binary.
+set -eu
+
+here=$(dirname "$(readlink -f "$0")")
+
+export PATH="$here/usr/bin:$PATH"
+export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+exec "$here/usr/bin/zackssh" "$@"

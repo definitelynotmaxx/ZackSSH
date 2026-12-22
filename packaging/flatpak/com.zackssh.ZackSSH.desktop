@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ZackSSH
+Comment=Moderner SSH-Client
+Exec=zackssh %U
+Icon=com.zackssh.ZackSSH
+Terminal=false
+Categories=Network;RemoteAccess;System;
+StartupWMClass=zackssh
+StartupNotify=true
+Keywords=ssh;terminal;remote;shell;

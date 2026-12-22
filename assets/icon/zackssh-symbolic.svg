@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ZackSSH - symbolic (monochrome) icon.
+
+  Used for tray/panel and other contexts that recolour an icon to match the
+  active dark or light theme. The glyph is drawn with currentColor, so the
+  consumer (GTK, a panel, a shell extension, ...) decides the colour instead
+  of the file baking one in. The tile background of the full-colour icon is
+  intentionally dropped: symbolic icons are single-colour.
+
+  Geometry mirrors assets/icon/zackssh.svg at a 16px grid (the master's
+  64px coordinates divided by 4).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
+     viewBox="0 0 16 16" role="img" aria-label="ZackSSH">
+  <title>ZackSSH</title>
+  <g fill="none" stroke="currentColor" stroke-width="1.5"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 5.5 L7.75 8 L5 10.5"/>
+    <path d="M8.75 10.5 H11.25"/>
+  </g>
+</svg>

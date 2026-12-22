@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for the Debian/AppImage builds. The component id must
+  match the .desktop file name, so this file ships as zackssh.metainfo.xml
+  alongside zackssh.desktop. The Flatpak build uses a variant with the
+  reverse-DNS id (packaging/flatpak/com.zackssh.ZackSSH.metainfo.xml).
+-->
+<component type="desktop-application">
+  <id>zackssh.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>ZackSSH</name>
+  <summary>Modern SSH client</summary>
+
+  <developer id="com.zackssh.ZackSSH">
+    <name>ZackSSH</name>
+  </developer>
+
+  <description>
+    <p>
+      ZackSSH is a fast, modern SSH client with a native desktop interface and a
+      scriptable terminal. Save hosts, keep sessions in tabs, drive the terminal
+      with programmable hotkey macros and manage keys without leaving the app.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Saved hosts with per-host themes, icons and startup commands</li>
+      <li>Tabbed sessions with a full VT100 terminal</li>
+      <li>Programmable hotkey macros</li>
+      <li>Keychain export and import</li>
+      <li>Signed, automatic updates</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">zackssh.desktop</launchable>
+
+  <categories>
+    <category>Network</category>
+  </categories>
+
+  <keywords>
+    <keyword>ssh</keyword>
+    <keyword>terminal</keyword>
+    <keyword>remote</keyword>
+    <keyword>shell</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/definitelynotmaxx/ZackSSH</url>
+  <url type="bugtracker">https://github.com/definitelynotmaxx/ZackSSH/issues</url>
+  <url type="vcs-browser">https://github.com/definitelynotmaxx/ZackSSH</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>The host dashboard with saved sessions</caption>
+      <image>https://raw.githubusercontent.com/definitelynotmaxx/ZackSSH/main/assets/screenshot-dashboard.png</image>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="0.16.0" date="2026-01-01"/>
+  </releases>
+
+  <content_rating type="oars-1.1"/>
+</component>
