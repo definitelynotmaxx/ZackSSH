@@ -15,7 +15,7 @@ path = "src/main.rs"
 zackssh = { path = ".." }
 anyhow = "1.0"
 arboard = "3"
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11", "wayland"] }
 ratatui = "0.30"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "net", "macros", "io-util"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg"] }
