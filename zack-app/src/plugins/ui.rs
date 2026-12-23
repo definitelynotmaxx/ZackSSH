@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Sense, Stroke, Vec2,
+    self, Align, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Stroke, Vec2,
 };
 
 use zackssh::plugins::{
@@ -265,7 +265,7 @@ impl PluginsUi {
             Frame::NONE
                 .fill(palette.bg)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
+                .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
@@ -290,7 +290,7 @@ impl PluginsUi {
                             .font(theme::regular(11.5))
                             .color(palette.dim),
                     );
-                    capability_badges(ui, &row.capabilities, palette);
+                    capability_list(ui, &row.capabilities, palette);
 
                     if !row.runnable && row.enabled {
                         ui.label(
@@ -440,7 +440,7 @@ impl PluginsUi {
             Frame::NONE
                 .fill(palette.bg)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
+                .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
@@ -480,7 +480,7 @@ impl PluginsUi {
                             .font(theme::regular(11.5))
                             .color(palette.dim),
                     );
-                    capability_badges(ui, &entry.capabilities, palette);
+                    capability_list(ui, &entry.capabilities, palette);
                 });
             ui.add_space(6.0);
         }
@@ -523,7 +523,7 @@ impl PluginsUi {
         let frame = Frame::NONE
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(14))
+            .corner_radius(CornerRadius::same(Metrics::RADIUS_OVERLAY))
             .inner_margin(Margin::same(20))
             .shadow(egui::Shadow {
                 offset: [0, 12],
@@ -555,11 +555,11 @@ impl PluginsUi {
                     Frame::NONE
                         .fill(palette.error_soft)
                         .stroke(Stroke::new(1.0, palette.error))
-                        .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                        .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(format!("⚠ {}", badge.label))
+                                RichText::new(badge.label)
                                     .font(theme::medium(12.5))
                                     .color(palette.error),
                             );
@@ -628,7 +628,7 @@ impl PluginsUi {
                         Frame::NONE
                             .fill(palette.bg)
                             .stroke(Stroke::new(1.0, palette.border))
-                            .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                            .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
                             .inner_margin(Margin::same(10))
                             .show(ui, |ui| {
                                 ui.label(
@@ -693,20 +693,29 @@ impl PluginsUi {
     }
 }
 
-/// Draw the capability badges (and the exfiltration warning) for a plugin.
-fn capability_badges(ui: &mut egui::Ui, capabilities: &[Capability], palette: &Palette) {
+/// Draw a plugin's permissions as a plain list: each capability with the reason
+/// it is requested. Risk colours the permission name; there is no pill wall.
+fn capability_list(ui: &mut egui::Ui, capabilities: &[Capability], palette: &Palette) {
     if capabilities.is_empty() {
         ui.label(RichText::new("No permissions").font(theme::regular(11.0)).color(palette.faint));
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        if let Some(badge) = warning_badge(capabilities) {
-            draw_badge(ui, &badge.label, BadgeTone::Alert, palette);
-        }
-        for cap in capabilities {
-            draw_badge(ui, cap.as_str(), tone_for(cap.risk()), palette);
-        }
-    });
+    if let Some(badge) = warning_badge(capabilities) {
+        ui.label(RichText::new(badge.label).font(theme::medium(11.5)).color(palette.error));
+    }
+    for cap in capabilities {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(
+                RichText::new(cap.as_str())
+                    .font(theme::medium(11.5))
+                    .color(tone_color(tone_for(cap.risk()), palette)),
+            );
+            ui.label(
+                RichText::new(cap.description()).font(theme::regular(11.0)).color(palette.dim),
+            );
+        });
+    }
 }
 
 /// The badge tone for a capability risk tier.
@@ -717,13 +726,6 @@ fn tone_for(risk: Risk) -> BadgeTone {
         Risk::High => BadgeTone::High,
         Risk::Critical => BadgeTone::Critical,
     }
-}
-
-/// Draw a single tinted pill badge.
-fn draw_badge(ui: &mut egui::Ui, text: &str, tone: BadgeTone, palette: &Palette) {
-    let width = widgets::status_pill_width(ui.painter(), text);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
-    widgets::draw_status_pill(ui.painter(), rect, text, tone_color(tone, palette), palette);
 }
 
 /// Draw a plugin's sidebar panel and feed any interaction back to the manager.

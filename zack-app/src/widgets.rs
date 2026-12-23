@@ -21,39 +21,6 @@ fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
 }
 
-/// A stable, pleasant accent color for a host, derived from its name.
-pub fn avatar_color(seed: &str) -> Color32 {
-    const COLORS: [Color32; 10] = [
-        Color32::from_rgb(0x7a, 0xa2, 0xf7),
-        Color32::from_rgb(0x8f, 0xd1, 0x8f),
-        Color32::from_rgb(0xf5, 0xa6, 0x5e),
-        Color32::from_rgb(0xd6, 0x7a, 0xd6),
-        Color32::from_rgb(0x6f, 0xc9, 0xc9),
-        Color32::from_rgb(0xe0, 0x7a, 0x8a),
-        Color32::from_rgb(0xb0, 0x9a, 0xf0),
-        Color32::from_rgb(0xe8, 0xc0, 0x6a),
-        Color32::from_rgb(0x7a, 0xc0, 0xe8),
-        Color32::from_rgb(0xa6, 0xd1, 0x8f),
-    ];
-    let mut hash: u32 = 2_166_136_261;
-    for byte in seed.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(16_777_619);
-    }
-    COLORS[(hash as usize) % COLORS.len()]
-}
-
-/// Up to two uppercase initials for a host name.
-pub fn initials(name: &str) -> String {
-    let mut out = String::new();
-    for word in name.split_whitespace().take(2) {
-        if let Some(ch) = word.chars().next() {
-            out.extend(ch.to_uppercase());
-        }
-    }
-    if out.is_empty() { name.chars().take(2).collect::<String>().to_uppercase() } else { out }
-}
-
 /// Short human label for a host's authentication method.
 pub fn auth_label(host: &Host) -> &'static str {
     match host.auth {
@@ -61,29 +28,6 @@ pub fn auth_label(host: &Host) -> &'static str {
         AuthConfig::Key { .. } => "Key file",
         AuthConfig::Password => "Password",
     }
-}
-
-/// The accent used for a host's authentication method.
-pub fn auth_color(host: &Host, palette: &Palette) -> Color32 {
-    match host.auth {
-        AuthConfig::Agent => palette.success,
-        AuthConfig::Key { .. } => palette.accent,
-        AuthConfig::Password => palette.warning,
-    }
-}
-
-/// A circular avatar with initials, exactly filling `rect`.
-pub fn paint_avatar_round(painter: &Painter, rect: Rect, name: &str) {
-    let color = avatar_color(name);
-    painter.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, color);
-    let size = (rect.width() * 0.38).clamp(10.0, 40.0);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        initials(name),
-        theme::semibold(size),
-        theme::on_color(color),
-    );
 }
 
 /// The ZackSSH mark: an accent rounded square with a terminal prompt glyph.
@@ -451,9 +395,9 @@ fn button_paint(style: ButtonStyle, palette: &Palette) -> ButtonPaint {
             ring: false,
         },
         ButtonStyle::Secondary => ButtonPaint {
-            fill: palette.surface,
+            fill: Color32::TRANSPARENT,
             hover: palette.raised,
-            press: palette.raised,
+            press: palette.surface,
             stroke: palette.border,
             hover_stroke: palette.border_strong,
             fg: palette.fg,
@@ -471,13 +415,13 @@ fn button_paint(style: ButtonStyle, palette: &Palette) -> ButtonPaint {
             ring: true,
         },
         ButtonStyle::Danger => ButtonPaint {
-            fill: palette.error,
-            hover: blend(palette.error, Color32::WHITE, 0.14),
-            press: blend(palette.error, Color32::BLACK, 0.12),
-            stroke: Color32::TRANSPARENT,
-            hover_stroke: Color32::TRANSPARENT,
-            fg: theme::on_color(palette.error),
-            hover_fg: theme::on_color(palette.error),
+            fill: Color32::TRANSPARENT,
+            hover: palette.error_soft,
+            press: blend(palette.error_soft, palette.error, 0.18),
+            stroke: palette.error,
+            hover_stroke: palette.error,
+            fg: palette.error,
+            hover_fg: palette.error,
             ring: false,
         },
     }
@@ -519,7 +463,7 @@ fn draw_button(ui: &mut Ui, spec: ButtonSpec<'_>, palette: &Palette) -> Response
     };
 
     let painter = ui.painter();
-    let radius = CornerRadius::same(Metrics::RADIUS);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     if fill != Color32::TRANSPARENT {
         painter.rect_filled(rect, radius, fill);
     }
@@ -637,7 +581,7 @@ fn styled_field(
     palette: &Palette,
     content: impl FnOnce(&mut Ui) -> Response,
 ) -> Response {
-    let radius = CornerRadius::same(Metrics::RADIUS);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     let out = Frame::NONE
         .fill(palette.input)
         .stroke(Stroke::new(1.0, palette.border))
@@ -677,9 +621,9 @@ fn styled_field(
     response
 }
 
-/// A small uppercase heading above a group of rows or cards.
+/// A small heading above a group of rows, in normal sentence case.
 pub fn section_label(ui: &mut Ui, text: &str, palette: &Palette) {
-    ui.label(RichText::new(text).font(theme::medium(10.5)).color(palette.faint));
+    ui.label(RichText::new(text).font(theme::medium(11.5)).color(palette.dim));
 }
 
 /// A segmented picker. Returns `true` when the selection changed.
@@ -693,7 +637,7 @@ pub fn segmented<T: Copy + PartialEq>(
     Frame::NONE
         .fill(palette.input)
         .stroke(Stroke::new(1.0, palette.border))
-        .corner_radius(CornerRadius::same(Metrics::RADIUS))
+        .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
@@ -707,7 +651,7 @@ pub fn segmented<T: Copy + PartialEq>(
                         ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
                     let response = response.on_hover_cursor(CursorIcon::PointingHand);
                     let painter = ui.painter();
-                    let radius = CornerRadius::same(Metrics::RADIUS_SM);
+                    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
                     if selected {
                         painter.rect(
                             rect,
@@ -778,70 +722,31 @@ pub fn toggle(ui: &mut Ui, value: &mut bool, enabled: bool, palette: &Palette) -
     changed
 }
 
-/// Width a status pill needs for `text`.
-pub fn status_pill_width(painter: &Painter, text: &str) -> f32 {
-    painter.layout_no_wrap(text.to_owned(), theme::medium(11.0), Color32::WHITE).size().x + 34.0
-}
-
-/// A tinted pill with a status dot and a short label.
-pub fn draw_status_pill(
-    painter: &Painter,
-    rect: Rect,
-    text: &str,
-    dot: Color32,
-    palette: &Palette,
-) {
-    let fill = blend(palette.surface, dot, 0.14);
-    let stroke = blend(palette.border, dot, 0.38);
-    painter.rect(
-        rect,
-        CornerRadius::same((rect.height() * 0.5).round() as u8),
-        fill,
-        Stroke::new(1.0, stroke),
-        StrokeKind::Inside,
-    );
-    painter.circle_filled(Pos2::new(rect.left() + 15.0, rect.center().y), 3.5, dot);
-    painter.text(
-        Pos2::new(rect.left() + 24.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        theme::medium(11.0),
-        blend(dot, palette.fg, 0.35),
-    );
-}
-
-/// A filter pill for the host grid, e.g. `All (4)`.
-pub fn filter_chip(
-    ui: &mut Ui,
-    label: &str,
-    count: usize,
-    dot: Color32,
-    selected: bool,
-    palette: &Palette,
-) -> Response {
-    let text = format!("{label} ({count})");
+/// A filter chip for the host list, e.g. `Favorites`. Carries no count: the
+/// host totals live in exactly one place, the list's meta line.
+pub fn filter_chip(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
     let font = theme::medium(12.0);
-    let text_width = ui.painter().layout_no_wrap(text.clone(), font.clone(), palette.fg).size().x;
+    let text_width =
+        ui.painter().layout_no_wrap(label.to_owned(), font.clone(), palette.fg).size().x;
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(text_width + 44.0, 32.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(text_width + 26.0, 30.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
 
     let painter = ui.painter();
-    let radius = CornerRadius::same(16);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     let fill = if selected {
         palette.accent_soft
     } else if response.hovered() {
         palette.raised
     } else {
-        palette.surface
+        Color32::TRANSPARENT
     };
     let stroke = if selected { palette.accent } else { palette.border };
     painter.rect(rect, radius, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
-    painter.circle_filled(Pos2::new(rect.left() + 16.0, rect.center().y), 3.5, dot);
     painter.text(
-        Pos2::new(rect.left() + 25.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
         font,
         if selected { palette.fg } else { palette.dim },
     );
@@ -865,7 +770,13 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Resp
         palette.surface
     };
     let stroke = if selected { palette.accent } else { palette.border };
-    painter.rect(rect, CornerRadius::same(14), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    painter.rect(
+        rect,
+        CornerRadius::same(Metrics::RADIUS_CONTROL),
+        fill,
+        Stroke::new(1.0, stroke),
+        StrokeKind::Inside,
+    );
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -891,7 +802,7 @@ pub fn menu_item(
     let painter = ui.painter();
     if response.hovered() {
         let fill = if danger { palette.error_soft } else { palette.raised };
-        painter.rect_filled(rect, CornerRadius::same(Metrics::RADIUS_SM), fill);
+        painter.rect_filled(rect, CornerRadius::same(Metrics::RADIUS_CONTROL), fill);
     }
     let color = if danger {
         palette.error
@@ -932,68 +843,69 @@ pub fn host_row(
     icons: &crate::hosticon::HostIcons,
 ) -> Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 48.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
 
     let bg = if selected {
-        palette.accent_soft
+        palette.surface
     } else if response.hovered() {
         palette.raised
     } else {
         Color32::TRANSPARENT
     };
     let painter = ui.painter();
-    let radius = CornerRadius::same(Metrics::RADIUS);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     if bg != Color32::TRANSPARENT {
         painter.rect_filled(rect, radius, bg);
     }
     if selected {
         let bar = Rect::from_min_size(
-            Pos2::new(rect.left(), rect.top() + 12.0),
-            Vec2::new(3.0, rect.height() - 24.0),
+            Pos2::new(rect.left(), rect.top() + 10.0),
+            Vec2::new(2.0, rect.height() - 20.0),
         );
-        painter.rect_filled(bar, CornerRadius::same(2), palette.accent);
+        painter.rect_filled(bar, CornerRadius::same(1), palette.accent);
     }
 
-    let avatar =
-        Rect::from_center_size(Pos2::new(rect.left() + 28.0, rect.center().y), Vec2::splat(30.0));
-    icons.paint(painter, avatar, host, palette);
+    // One uniform, monochrome glyph. No colored avatar circle.
+    let glyph =
+        Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), Vec2::splat(15.0));
+    icons.paint_glyph(painter, glyph, host, if selected { palette.dim } else { palette.faint });
 
-    let text_left = rect.left() + 52.0;
-    let text_right = rect.right() - if host.favorite { 30.0 } else { 12.0 };
+    let text_left = rect.left() + 36.0;
+    let text_right = rect.right() - if host.favorite { 28.0 } else { 10.0 };
     let clip = Rect::from_min_max(
         Pos2::new(text_left, rect.top()),
         Pos2::new(text_right.max(text_left + 20.0), rect.bottom()),
     );
     let content = painter.with_clip_rect(clip);
     content.text(
-        Pos2::new(text_left, rect.center().y - 8.0),
+        Pos2::new(text_left, rect.center().y - 7.5),
         Align2::LEFT_CENTER,
         &host.name,
-        theme::medium(13.0),
+        theme::medium(12.5),
         palette.fg,
     );
     content.text(
-        Pos2::new(text_left, rect.center().y + 9.0),
+        Pos2::new(text_left, rect.center().y + 8.5),
         Align2::LEFT_CENTER,
         host.endpoint(),
-        theme::regular(11.0),
+        theme::regular(10.5),
         palette.dim,
     );
 
     if host.favorite {
         let star = Rect::from_center_size(
-            Pos2::new(rect.right() - 18.0, rect.center().y),
-            Vec2::splat(13.0),
+            Pos2::new(rect.right() - 16.0, rect.center().y),
+            Vec2::splat(12.0),
         );
         paint_icon(painter, star, Icon::StarFilled, palette.warning);
     }
     response
 }
 
-/// The interactive parts of a host card, in addition to the card itself.
-pub struct CardResult {
-    /// Clicking or double-clicking the card body.
+/// The interactive parts of a dashboard host row.
+pub struct HostRowResult {
+    /// Clicking or double-clicking the row body.
     pub response: Response,
     /// The favorite-star button.
     pub favorite: Response,
@@ -1001,138 +913,127 @@ pub struct CardResult {
     pub menu: Response,
 }
 
-/// A host card for the dashboard grid.
-pub fn host_card(
+/// A dense list row for the Hosts view: name, endpoint, auth and actions.
+///
+/// Fourteen hosts sharing the same attributes are tabular data, so they are
+/// scanned left to right instead of browsed as a grid of cards. The favorite
+/// star and the overflow menu stay out of the way until the row is hovered.
+pub fn host_list_row(
     ui: &mut Ui,
     host: &Host,
     palette: &Palette,
     selected: bool,
-    size: Vec2,
     icons: &crate::hosticon::HostIcons,
-) -> CardResult {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+) -> HostRowResult {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 46.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
-
     let hovered = response.hovered();
+
     let bg = if selected {
-        blend(palette.surface, palette.accent, if palette.dark { 0.10 } else { 0.06 })
+        palette.surface
     } else if hovered {
         palette.raised
     } else {
-        palette.surface
+        Color32::TRANSPARENT
     };
-    let border = if selected {
-        palette.accent
-    } else if hovered {
-        palette.border_strong
-    } else {
-        palette.border
-    };
-    let border_width = if selected { 1.5 } else { 1.0 };
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(Metrics::RADIUS_LG),
-        bg,
-        Stroke::new(border_width, border),
-        StrokeKind::Inside,
-    );
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, radius, bg);
+    }
+    if selected {
+        let bar = Rect::from_min_size(
+            Pos2::new(rect.left(), rect.top() + 11.0),
+            Vec2::new(2.0, rect.height() - 22.0),
+        );
+        painter.rect_filled(bar, CornerRadius::same(1), palette.accent);
+    }
 
-    let avatar =
-        Rect::from_min_size(Pos2::new(rect.left() + 18.0, rect.top() + 18.0), Vec2::splat(40.0));
-    icons.paint(painter, avatar, host, palette);
+    // Favorite star (left gutter): always shown when set, on hover otherwise.
+    let star_rect =
+        Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), Vec2::splat(24.0));
+    let favorite = ui
+        .interact(star_rect, Id::unique(("host-row-star", host.name.as_str())), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if favorite.hovered() {
+        painter.rect_filled(star_rect, CornerRadius::same(Metrics::RADIUS_CONTROL), palette.raised);
+    }
+    if host.favorite || hovered {
+        paint_icon(
+            painter,
+            Rect::from_center_size(star_rect.center(), Vec2::splat(13.0)),
+            if host.favorite { Icon::StarFilled } else { Icon::Star },
+            if host.favorite { palette.warning } else { palette.faint },
+        );
+    }
 
-    // Authentication pill in the top-right corner.
-    let auth = auth_color(host, palette);
+    // Uniform monochrome glyph. No colored avatar circle.
+    let glyph =
+        Rect::from_center_size(Pos2::new(rect.left() + 42.0, rect.center().y), Vec2::splat(15.0));
+    icons.paint_glyph(painter, glyph, host, if selected { palette.dim } else { palette.faint });
+
+    // Columns: name, endpoint (mono), auth label, overflow menu.
+    let name_left = rect.left() + 60.0;
+    let menu_left = rect.right() - 40.0;
     let auth_text = auth_label(host);
-    let pill_width =
-        painter.layout_no_wrap(auth_text.to_owned(), theme::medium(10.5), palette.fg).size().x
-            + 32.0;
-    let pill = Rect::from_min_size(
-        Pos2::new(rect.right() - 18.0 - pill_width, rect.top() + 18.0),
-        Vec2::new(pill_width, 22.0),
-    );
-    painter.rect(
-        pill,
-        CornerRadius::same(11),
-        blend(palette.surface, auth, 0.14),
-        Stroke::new(1.0, blend(palette.border, auth, 0.35)),
-        StrokeKind::Inside,
-    );
-    painter.circle_filled(Pos2::new(pill.left() + 12.0, pill.center().y), 3.0, auth);
-    painter.text(
-        Pos2::new(pill.left() + 20.0, pill.center().y),
-        Align2::LEFT_CENTER,
-        auth_text,
-        theme::medium(10.5),
-        blend(auth, palette.fg, 0.35),
-    );
+    let auth_width =
+        painter.layout_no_wrap(auth_text.to_owned(), theme::regular(11.5), palette.faint).size().x;
+    let auth_right = menu_left - 8.0;
+    let endpoint_left = (rect.left() + rect.width() * 0.42).max(name_left + 140.0);
 
-    let text_left = rect.left() + 70.0;
-    let text_right = (pill.left() - 8.0).max(text_left + 40.0);
-    let clip = Rect::from_min_max(
-        Pos2::new(text_left, rect.top() + 12.0),
-        Pos2::new(text_right, rect.top() + 66.0),
+    let name_clip = Rect::from_min_max(
+        Pos2::new(name_left, rect.top()),
+        Pos2::new((endpoint_left - 12.0).max(name_left + 20.0), rect.bottom()),
     );
-    let content = painter.with_clip_rect(clip);
-    content.text(
-        Pos2::new(text_left, rect.top() + 32.0),
+    painter.with_clip_rect(name_clip).text(
+        Pos2::new(name_left, rect.center().y),
         Align2::LEFT_CENTER,
         &host.name,
-        theme::semibold(16.5),
+        theme::medium(13.5),
         palette.fg,
     );
-    content.text(
-        Pos2::new(text_left, rect.top() + 53.0),
-        Align2::LEFT_CENTER,
-        host.endpoint(),
-        theme::mono(11.5),
-        palette.dim,
+
+    let endpoint_right = auth_right - auth_width - 16.0;
+    if endpoint_left < endpoint_right - 24.0 {
+        let endpoint_clip = Rect::from_min_max(
+            Pos2::new(endpoint_left, rect.top()),
+            Pos2::new(endpoint_right.max(endpoint_left + 20.0), rect.bottom()),
+        );
+        painter.with_clip_rect(endpoint_clip).text(
+            Pos2::new(endpoint_left, rect.center().y),
+            Align2::LEFT_CENTER,
+            host.endpoint(),
+            theme::mono(11.5),
+            palette.dim,
+        );
+    }
+
+    painter.text(
+        Pos2::new(auth_right, rect.center().y),
+        Align2::RIGHT_CENTER,
+        auth_text,
+        theme::regular(11.5),
+        palette.faint,
     );
 
-    // Hairline above the footer.
-    let divider_y = rect.bottom() - 40.0;
-    painter.line_segment(
-        [Pos2::new(rect.left() + 18.0, divider_y), Pos2::new(rect.right() - 18.0, divider_y)],
-        Stroke::new(1.0, palette.border),
-    );
-
-    let star_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 31.0, rect.bottom() - 20.0),
-        Vec2::splat(26.0),
-    );
-    let favorite = ui
-        .interact(star_rect, Id::unique(("host-card-star", host.name.as_str())), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    let menu_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 31.0, rect.bottom() - 20.0),
-        Vec2::splat(26.0),
-    );
+    // Overflow menu: only visible while the row is hovered.
+    let menu_rect =
+        Rect::from_center_size(Pos2::new(rect.right() - 20.0, rect.center().y), Vec2::splat(24.0));
     let menu = ui
-        .interact(menu_rect, Id::unique(("host-card-menu", host.name.as_str())), Sense::click())
+        .interact(menu_rect, Id::unique(("host-row-menu", host.name.as_str())), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-
-    let painter = ui.painter();
-    let small_radius = CornerRadius::same(Metrics::RADIUS_SM);
-    if favorite.hovered() {
-        painter.rect_filled(star_rect, small_radius, palette.raised);
-    }
     if menu.hovered() {
-        painter.rect_filled(menu_rect, small_radius, palette.raised);
+        painter.rect_filled(menu_rect, CornerRadius::same(Metrics::RADIUS_CONTROL), palette.raised);
     }
-    let star_color = if host.favorite { palette.warning } else { palette.faint };
-    paint_icon(
-        painter,
-        Rect::from_center_size(star_rect.center(), Vec2::splat(13.0)),
-        if host.favorite { Icon::StarFilled } else { Icon::Star },
-        star_color,
-    );
-    paint_icon(
-        painter,
-        Rect::from_center_size(menu_rect.center(), Vec2::splat(14.0)),
-        Icon::Dots,
-        if menu.hovered() { palette.fg } else { palette.dim },
-    );
+    if hovered || menu.hovered() {
+        paint_icon(
+            painter,
+            Rect::from_center_size(menu_rect.center(), Vec2::splat(14.0)),
+            Icon::Dots,
+            if menu.hovered() { palette.fg } else { palette.dim },
+        );
+    }
 
-    CardResult { response, favorite, menu }
+    HostRowResult { response, favorite, menu }
 }

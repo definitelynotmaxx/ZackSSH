@@ -1,9 +1,8 @@
 //! The ZackSSH desktop app: one frameless window with a persistent sidebar.
 //!
 //! The sidebar lists saved hosts in its upper section and the currently open
-//! sessions below them. The Hosts start page is the dashboard for managing
-//! saved hosts and paints the bundled mountain wallpaper behind its cards.
-//! Sessions keep running while the window is hidden in the system tray.
+//! sessions below them. The Hosts start page is a dense, scannable list for
+//! managing saved hosts.
 //!
 //! The native Windows title bar is replaced by a theme-aware custom title bar
 //! with drag, minimize, maximize/restore and close controls.
@@ -49,15 +48,6 @@ const TOAST_TTL: f64 = 4.5;
 
 /// Sidebar width in points.
 const SIDEBAR_WIDTH: f32 = 264.0;
-
-/// Gap between host cards in the grid.
-const CARD_GAP: f32 = 14.0;
-
-/// Minimum host card width before the grid drops a column.
-const CARD_MIN_WIDTH: f32 = 300.0;
-
-/// Host card height.
-const CARD_HEIGHT: f32 = 128.0;
 
 /// Height of the custom title bar.
 const TITLE_BAR_HEIGHT: f32 = 40.0;
@@ -368,7 +358,6 @@ pub struct ZackApp {
     macros: MacroEngine,
     secrets: Option<SecretStore>,
     keys: KeyStore,
-    wallpaper: Option<egui::TextureHandle>,
     icons: crate::hosticon::HostIcons,
     clipboard: terminal::SystemClipboard,
 
@@ -412,13 +401,6 @@ impl ZackApp {
         let bridge = Bridge::new(&cc.egui_ctx)?;
 
         let mut startup_errors = Vec::new();
-        let wallpaper = match crate::wallpaper::load(&cc.egui_ctx) {
-            Ok(texture) => Some(texture),
-            Err(err) => {
-                startup_errors.push(err);
-                None
-            }
-        };
         let mut host_store = HostStore::default();
         match hosts {
             Ok(store) => host_store = store,
@@ -478,7 +460,6 @@ impl ZackApp {
             macros,
             secrets,
             keys: key_store,
-            wallpaper,
             icons: crate::hosticon::HostIcons::new(icons_dir),
             clipboard: terminal::SystemClipboard::new(),
             filter: HostFilter::All,
@@ -1214,10 +1195,15 @@ impl ZackApp {
             .frame(Frame::NONE.fill(palette.sidebar))
             .show(ui, |ui| self.title_bar(ui));
 
-        egui::Panel::bottom("zack-status")
-            .exact_size(30.0)
-            .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(16, 4)))
-            .show(ui, |ui| self.status_bar(ui));
+        // The status bar carries only what is not visible elsewhere: the active
+        // connection. With no session open it is hidden entirely, so it never
+        // repeats the host counts already shown on the Hosts page.
+        if active.is_some() {
+            egui::Panel::bottom("zack-status")
+                .exact_size(28.0)
+                .frame(Frame::NONE.fill(palette.sidebar).inner_margin(Margin::symmetric(16, 4)))
+                .show(ui, |ui| self.status_bar(ui));
+        }
 
         egui::Panel::left("zack-sidebar")
             .exact_size(SIDEBAR_WIDTH)
@@ -1227,26 +1213,11 @@ impl ZackApp {
         if let Some(index) = active {
             egui::CentralPanel::default()
                 .frame(Frame::NONE.fill(palette.bg).inner_margin(Margin::symmetric(12, 10)))
-                .show(ui, |ui| {
-                    theme::paint_background(
-                        ui.painter(),
-                        ui.max_rect().expand2(Vec2::new(12.0, 10.0)),
-                        &palette,
-                    );
-                    self.session_view(ui, index);
-                });
+                .show(ui, |ui| self.session_view(ui, index));
         } else {
             egui::CentralPanel::default()
                 .frame(Frame::NONE.fill(palette.bg).inner_margin(Margin::symmetric(26, 20)))
-                .show(ui, |ui| {
-                    crate::wallpaper::paint(
-                        ui.painter(),
-                        ui.max_rect().expand2(Vec2::new(26.0, 20.0)),
-                        &palette,
-                        self.wallpaper.as_ref(),
-                    );
-                    self.dashboard(ui);
-                });
+                .show(ui, |ui| self.dashboard(ui));
         }
 
         self.resize_edges(ui, outer);
@@ -1556,11 +1527,7 @@ impl ZackApp {
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 8.0;
                                     for panel in &panels {
-                                        widgets::section_label(
-                                            ui,
-                                            &panel.name.to_uppercase(),
-                                            &palette,
-                                        );
+                                        widgets::section_label(ui, &panel.name, &palette);
                                         ui.add_space(2.0);
                                         plugin_ui::render_panel(
                                             ui,
@@ -1578,7 +1545,7 @@ impl ZackApp {
                     UiBuilder::new().max_rect(hosts_rect).layout(Layout::top_down(Align::Min)),
                     |ui| {
                         if entries.is_empty() {
-                            widgets::section_label(ui, "HOSTS", &palette);
+                            widgets::section_label(ui, "Hosts", &palette);
                         } else {
                             let favorites: Vec<&Host> =
                                 entries.iter().filter(|host| host.favorite).collect();
@@ -1590,7 +1557,7 @@ impl ZackApp {
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     if !favorites.is_empty() {
-                                        widgets::section_label(ui, "FAVORITES", &palette);
+                                        widgets::section_label(ui, "Favorites", &palette);
                                         ui.add_space(2.0);
                                         for host in &favorites {
                                             let selected = self.selected.as_deref()
@@ -1612,9 +1579,9 @@ impl ZackApp {
                                     }
                                     if !others.is_empty() {
                                         let title = if favorites.is_empty() {
-                                            "HOSTS"
+                                            "Hosts"
                                         } else {
-                                            "OTHER HOSTS"
+                                            "Other hosts"
                                         };
                                         widgets::section_label(ui, title, &palette);
                                         ui.add_space(2.0);
@@ -1654,7 +1621,7 @@ impl ZackApp {
                         );
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            widgets::section_label(ui, "SESSIONS", &palette);
+                            widgets::section_label(ui, "Sessions", &palette);
                             if !self.sessions.is_empty() {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
@@ -1740,37 +1707,18 @@ impl ZackApp {
 
     fn status_bar(&mut self, ui: &mut Ui) {
         let palette = self.palette;
+        // Only ever shown for an open session; the host totals belong to the
+        // Hosts page and are never repeated here.
+        let Some(index) = self.active_session() else {
+            return;
+        };
+        let session = &self.sessions[index];
+        let (dot, label) = session_status(&session.state, &palette);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 16.0), Sense::hover());
-            if let Some(index) = self.active_session() {
-                let session = &self.sessions[index];
-                let (dot, label) = session_status(&session.state, &palette);
-                ui.painter().circle_filled(rect.center(), 3.5, dot);
-                ui.label(RichText::new(label).font(theme::regular(11.5)).color(palette.dim));
-                ui.label(
-                    RichText::new(&session.endpoint).font(theme::mono(11.0)).color(palette.faint),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(&session.name)
-                            .font(theme::regular(11.0))
-                            .color(palette.faint),
-                    );
-                });
-            } else {
-                let host_count = self.hosts.hosts().len();
-                ui.painter().circle_filled(rect.center(), 3.5, palette.accent);
-                ui.label(RichText::new("Hosts").font(theme::regular(11.5)).color(palette.dim));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let hosts = if host_count == 1 {
-                        "1 host".to_owned()
-                    } else {
-                        format!("{host_count} hosts")
-                    };
-                    ui.label(RichText::new(hosts).font(theme::regular(11.0)).color(palette.faint));
-                });
-            }
+            ui.painter().circle_filled(rect.center(), 3.5, dot);
+            ui.label(RichText::new(label).font(theme::regular(11.5)).color(palette.dim));
         });
     }
 
@@ -1780,82 +1728,33 @@ impl ZackApp {
         let favorites = self.hosts.hosts().iter().filter(|host| host.favorite).count();
         let mut action = None;
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(54.0), Sense::hover());
-            ui.painter().rect(
-                rect,
-                CornerRadius::same(15),
-                palette.surface,
-                Stroke::new(1.0, palette.border),
-                StrokeKind::Inside,
-            );
-            widgets::paint_icon(
-                ui.painter(),
-                Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
-                Icon::Server,
-                palette.accent,
-            );
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.label(RichText::new("Hosts").font(theme::semibold(30.0)).color(palette.fg));
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button_with_icon(
-                    ui,
-                    "New host",
-                    Icon::Plus,
-                    ButtonStyle::Primary,
-                    &palette,
-                )
-                .clicked()
-                {
-                    action = Some(Action::NewHost);
-                }
-            });
-        });
-        ui.add_space(18.0);
+        // The one and only place the host totals appear. The title bar already
+        // says "Hosts", so this is a quiet meta line, not a second headline.
+        let mut meta = if total == 1 { "1 host".to_owned() } else { format!("{total} hosts") };
+        if favorites > 0 {
+            let noun = if favorites == 1 { "favorite" } else { "favorites" };
+            meta.push_str(&format!(" · {favorites} {noun}"));
+        }
+        ui.label(RichText::new(meta).font(theme::regular(12.0)).color(palette.dim));
+        ui.add_space(12.0);
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if widgets::filter_chip(
-                ui,
-                "All",
-                total,
-                palette.accent,
-                self.filter == HostFilter::All,
-                &palette,
-            )
-            .clicked()
-            {
+            if widgets::filter_chip(ui, "All", self.filter == HostFilter::All, &palette).clicked() {
                 self.filter = HostFilter::All;
             }
-            if widgets::filter_chip(
-                ui,
-                "Favorites",
-                favorites,
-                palette.warning,
-                self.filter == HostFilter::Favorites,
-                &palette,
-            )
-            .clicked()
+            if widgets::filter_chip(ui, "Favorites", self.filter == HostFilter::Favorites, &palette)
+                .clicked()
             {
                 self.filter = HostFilter::Favorites;
             }
-            if widgets::filter_chip(
-                ui,
-                "Other",
-                total - favorites,
-                palette.dim,
-                self.filter == HostFilter::Other,
-                &palette,
-            )
-            .clicked()
+            if widgets::filter_chip(ui, "Other", self.filter == HostFilter::Other, &palette)
+                .clicked()
             {
                 self.filter = HostFilter::Other;
             }
         });
-        ui.add_space(14.0);
+        ui.add_space(12.0);
 
         let entries: Vec<Host> = self
             .hosts
@@ -1873,110 +1772,107 @@ impl ZackApp {
             return;
         }
 
-        let available = ui.available_width();
-        let columns =
-            (((available + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)).floor() as usize).max(1);
-        let card_width =
-            ((available - CARD_GAP * (columns as f32 - 1.0)) / columns as f32).max(180.0);
         let mut popup_action = None;
+        let groups: Vec<(&str, Vec<Host>)> = if self.filter == HostFilter::All {
+            let (favs, others): (Vec<Host>, Vec<Host>) =
+                entries.into_iter().partition(|host| host.favorite);
+            let mut groups = Vec::new();
+            if !favs.is_empty() {
+                groups.push(("Favorites", favs));
+            }
+            if !others.is_empty() {
+                let title = if groups.is_empty() { "Hosts" } else { "Other hosts" };
+                groups.push((title, others));
+            }
+            groups
+        } else {
+            vec![("", entries)]
+        };
 
         ScrollArea::vertical().id_salt("zack-dashboard-scroll").auto_shrink([false, false]).show(
             ui,
             |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(CARD_GAP, CARD_GAP);
-                for row in entries.chunks(columns) {
-                    ui.horizontal(|ui| {
-                        for host in row {
-                            let selected = self.selected.as_deref() == Some(host.name.as_str());
-                            let card = widgets::host_card(
-                                ui,
-                                host,
-                                &palette,
-                                selected,
-                                Vec2::new(card_width, CARD_HEIGHT),
-                                &self.icons,
-                            );
-                            if card.response.double_clicked() {
-                                action = Some(Action::Connect(host.name.clone()));
-                            } else if card.response.clicked() {
-                                action = Some(Action::Select(host.name.clone()));
-                            }
-                            if card.favorite.clicked() {
-                                action = Some(Action::ToggleFavorite(host.name.clone()));
-                            }
-
-                            let menu_frame = Frame::NONE
-                                .fill(palette.surface)
-                                .stroke(Stroke::new(1.0, palette.border_strong))
-                                .corner_radius(CornerRadius::same(Metrics::RADIUS))
-                                .inner_margin(Margin::same(4))
-                                .shadow(egui::Shadow {
-                                    offset: [0, 8],
-                                    blur: 22,
-                                    spread: 0,
-                                    color: Color32::from_black_alpha(70),
-                                });
-                            egui::Popup::menu(&card.menu).frame(menu_frame).width(190.0).show(
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    if widgets::menu_item(
-                                        ui,
-                                        "Open session",
-                                        Some(Icon::Enter),
-                                        false,
-                                        &palette,
-                                    ) {
-                                        popup_action = Some(Action::Connect(host.name.clone()));
-                                        ui.close();
-                                    }
-                                    if widgets::menu_item(
-                                        ui,
-                                        "Edit host",
-                                        Some(Icon::Pencil),
-                                        false,
-                                        &palette,
-                                    ) {
-                                        popup_action = Some(Action::Edit(host.name.clone()));
-                                        ui.close();
-                                    }
-                                    let (fav_label, fav_icon) = if host.favorite {
-                                        ("Remove from favorites", Icon::StarFilled)
-                                    } else {
-                                        ("Add to favorites", Icon::Star)
-                                    };
-                                    if widgets::menu_item(
-                                        ui,
-                                        fav_label,
-                                        Some(fav_icon),
-                                        false,
-                                        &palette,
-                                    ) {
-                                        popup_action =
-                                            Some(Action::ToggleFavorite(host.name.clone()));
-                                        ui.close();
-                                    }
-                                    let width = ui.available_width();
-                                    let (divider, _) = ui
-                                        .allocate_exact_size(Vec2::new(width, 9.0), Sense::hover());
-                                    ui.painter().hline(
-                                        divider.x_range(),
-                                        divider.center().y,
-                                        Stroke::new(1.0, palette.border),
-                                    );
-                                    if widgets::menu_item(
-                                        ui,
-                                        "Delete host",
-                                        Some(Icon::Trash),
-                                        true,
-                                        &palette,
-                                    ) {
-                                        popup_action = Some(Action::Delete(host.name.clone()));
-                                        ui.close();
-                                    }
-                                },
-                            );
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (title, hosts) in &groups {
+                    if !title.is_empty() {
+                        ui.add_space(6.0);
+                        widgets::section_label(ui, title, &palette);
+                        ui.add_space(2.0);
+                    }
+                    for host in hosts {
+                        let selected = self.selected.as_deref() == Some(host.name.as_str());
+                        let row = widgets::host_list_row(ui, host, &palette, selected, &self.icons);
+                        if row.response.double_clicked() {
+                            action = Some(Action::Connect(host.name.clone()));
+                        } else if row.response.clicked() {
+                            action = Some(Action::Select(host.name.clone()));
                         }
-                    });
+                        if row.favorite.clicked() {
+                            action = Some(Action::ToggleFavorite(host.name.clone()));
+                        }
+
+                        let menu_frame = Frame::NONE
+                            .fill(palette.surface)
+                            .stroke(Stroke::new(1.0, palette.border_strong))
+                            .corner_radius(CornerRadius::same(Metrics::RADIUS_OVERLAY))
+                            .inner_margin(Margin::same(4))
+                            .shadow(egui::Shadow {
+                                offset: [0, 8],
+                                blur: 22,
+                                spread: 0,
+                                color: Color32::from_black_alpha(70),
+                            });
+                        egui::Popup::menu(&row.menu).frame(menu_frame).width(190.0).show(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            if widgets::menu_item(
+                                ui,
+                                "Open session",
+                                Some(Icon::Enter),
+                                false,
+                                &palette,
+                            ) {
+                                popup_action = Some(Action::Connect(host.name.clone()));
+                                ui.close();
+                            }
+                            if widgets::menu_item(
+                                ui,
+                                "Edit host",
+                                Some(Icon::Pencil),
+                                false,
+                                &palette,
+                            ) {
+                                popup_action = Some(Action::Edit(host.name.clone()));
+                                ui.close();
+                            }
+                            let (fav_label, fav_icon) = if host.favorite {
+                                ("Remove from favorites", Icon::StarFilled)
+                            } else {
+                                ("Add to favorites", Icon::Star)
+                            };
+                            if widgets::menu_item(ui, fav_label, Some(fav_icon), false, &palette) {
+                                popup_action = Some(Action::ToggleFavorite(host.name.clone()));
+                                ui.close();
+                            }
+                            let width = ui.available_width();
+                            let (divider, _) =
+                                ui.allocate_exact_size(Vec2::new(width, 9.0), Sense::hover());
+                            ui.painter().hline(
+                                divider.x_range(),
+                                divider.center().y,
+                                Stroke::new(1.0, palette.border),
+                            );
+                            if widgets::menu_item(
+                                ui,
+                                "Delete host",
+                                Some(Icon::Trash),
+                                true,
+                                &palette,
+                            ) {
+                                popup_action = Some(Action::Delete(host.name.clone()));
+                                ui.close();
+                            }
+                        });
+                    }
                 }
             },
         );
@@ -1998,10 +1894,14 @@ impl ZackApp {
             ui.add_space((ui.available_height() * 0.14).clamp(24.0, 110.0));
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(60.0), Sense::hover());
             let tile = Rect::from_center_size(rect.center(), Vec2::splat(60.0));
-            ui.painter().rect_filled(tile, CornerRadius::same(17), palette.surface);
+            ui.painter().rect_filled(
+                tile,
+                CornerRadius::same(Metrics::RADIUS_CONTROL),
+                palette.surface,
+            );
             ui.painter().rect_stroke(
                 tile,
-                CornerRadius::same(17),
+                CornerRadius::same(Metrics::RADIUS_CONTROL),
                 Stroke::new(1.0, palette.border),
                 StrokeKind::Inside,
             );
@@ -2030,7 +1930,7 @@ impl ZackApp {
                 ui,
                 "Add your first host",
                 Icon::Plus,
-                ButtonStyle::Primary,
+                ButtonStyle::Secondary,
                 palette,
             )
             .clicked()
@@ -2078,8 +1978,21 @@ impl ZackApp {
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let (avatar, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
-            widgets::paint_avatar_round(ui.painter(), avatar, &session.name);
+            let (tile, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(tile, CornerRadius::same(Metrics::RADIUS_CONTROL), palette.surface);
+            painter.rect_stroke(
+                tile,
+                CornerRadius::same(Metrics::RADIUS_CONTROL),
+                Stroke::new(1.0, palette.border),
+                StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                painter,
+                Rect::from_center_size(tile.center(), Vec2::splat(16.0)),
+                Icon::Terminal,
+                palette.dim,
+            );
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.label(
@@ -2089,9 +2002,9 @@ impl ZackApp {
                     RichText::new(&session.endpoint).font(theme::mono(11.0)).color(palette.dim),
                 );
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if ended {
+            if ended {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if widgets::button_sized(
                         ui,
                         "Close session",
@@ -2118,20 +2031,15 @@ impl ZackApp {
                     {
                         reconnect = true;
                     }
-                } else {
-                    let (dot, label) = session_status(&session.state, &palette);
-                    let width = widgets::status_pill_width(ui.painter(), label);
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
-                    widgets::draw_status_pill(ui.painter(), rect, label, dot, &palette);
-                }
-            });
+                });
+            }
         });
         ui.add_space(10.0);
 
         match session.state.clone() {
             SessionState::Connected => {
                 let area = ui.available_rect_before_wrap();
-                let radius = CornerRadius::same(Metrics::RADIUS_LG);
+                let radius = CornerRadius::same(Metrics::RADIUS_STRUCTURAL);
                 ui.painter().rect_filled(area, radius, palette.term_bg);
                 let inner = area.shrink2(Vec2::new(12.0, 10.0));
                 let mut output = terminal::TerminalOutput::default();
@@ -2213,7 +2121,11 @@ impl ZackApp {
                 center_card(ui, |ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
                     let tile = Rect::from_center_size(rect.center(), Vec2::splat(48.0));
-                    ui.painter().rect_filled(tile, CornerRadius::same(14), tint);
+                    ui.painter().rect_filled(
+                        tile,
+                        CornerRadius::same(Metrics::RADIUS_CONTROL),
+                        tint,
+                    );
                     widgets::paint_icon(
                         ui.painter(),
                         Rect::from_center_size(rect.center(), Vec2::splat(22.0)),
@@ -2305,7 +2217,7 @@ impl ZackApp {
                         let out = Frame::NONE
                             .fill(palette.surface)
                             .stroke(Stroke::new(1.0, palette.border_strong.gamma_multiply(fade)))
-                            .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                            .corner_radius(CornerRadius::same(Metrics::RADIUS_OVERLAY))
                             .inner_margin(Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.set_max_width(340.0);
@@ -2371,7 +2283,7 @@ impl ZackApp {
         Frame::NONE
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(14))
+            .corner_radius(CornerRadius::same(Metrics::RADIUS_OVERLAY))
             .inner_margin(Margin::same(20))
             .shadow(egui::Shadow {
                 offset: [0, 12],
@@ -2508,209 +2420,118 @@ impl ZackApp {
                         ui.set_width(ui.available_width());
                         match draft.tab {
                             SettingsTab::General => {
-                                widgets::section_label(ui, "APPEARANCE", &palette);
-                                Frame::NONE
-                                    .fill(palette.bg)
-                                    .stroke(Stroke::new(1.0, palette.border))
-                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
-                                        setting_row(
-                                            ui,
-                                            "Theme",
-                                            "Colors for the app and terminal sessions.",
-                                            &palette,
-                                            |ui| {
-                                                egui::ComboBox::from_id_salt("settings-theme")
-                                                    .selected_text(
-                                                        RichText::new(theme_name(
-                                                            &theme_options,
-                                                            &draft.theme,
-                                                        ))
-                                                        .font(theme::regular(12.5))
-                                                        .color(palette.fg),
-                                                    )
-                                                    .width(190.0)
-                                                    .show_ui(ui, |ui| {
-                                                        for (id, name) in &theme_options {
-                                                            if ui
-                                                                .selectable_label(
-                                                                    *id == draft.theme,
-                                                                    name,
-                                                                )
-                                                                .clicked()
-                                                            {
-                                                                chosen_theme = Some(id.clone());
-                                                            }
-                                                        }
-                                                    });
-                                            },
-                                        );
-                                        hairline(ui, &palette);
-                                        setting_row(
-                                            ui,
-                                            "Terminal text size",
-                                            "Point size used in terminal sessions.",
-                                            &palette,
-                                            |ui| {
-                                                if widgets::icon_button(
-                                                    ui,
-                                                    Icon::Plus,
-                                                    ButtonStyle::Secondary,
-                                                    &palette,
-                                                )
-                                                .clicked()
-                                                {
-                                                    draft.font_size = (draft.font_size + 1.0)
-                                                        .min(MAX_TERMINAL_FONT_SIZE);
-                                                }
-                                                ui.add_sized(
-                                                    [42.0, 30.0],
-                                                    egui::Label::new(
-                                                        RichText::new(format!(
-                                                            "{:.0}",
-                                                            draft.font_size
-                                                        ))
-                                                        .font(theme::medium(13.0))
-                                                        .color(palette.fg),
-                                                    )
-                                                    .selectable(false),
-                                                );
-                                                if widgets::icon_button(
-                                                    ui,
-                                                    Icon::Minus,
-                                                    ButtonStyle::Secondary,
-                                                    &palette,
-                                                )
-                                                .clicked()
-                                                {
-                                                    draft.font_size = (draft.font_size - 1.0)
-                                                        .max(MIN_TERMINAL_FONT_SIZE);
-                                                }
-                                            },
-                                        );
-                                    });
-                                ui.add_space(10.0);
-
-                                widgets::section_label(ui, "BACKGROUND & STARTUP", &palette);
-                                Frame::NONE
-                                    .fill(palette.bg)
-                                    .stroke(Stroke::new(1.0, palette.border))
-                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
-                                        let tray_description = if tray_supported {
-                                            "Closing the window keeps ZackSSH and its sessions running in the system tray. Open hosts from the tray menu."
-                                        } else {
-                                            "Only available on Windows."
-                                        };
-                                        setting_row(
-                                            ui,
-                                            "Keep running in tray",
-                                            tray_description,
-                                            &palette,
-                                            |ui| {
-                                                if widgets::toggle(
-                                                    ui,
-                                                    &mut draft.tray_mode,
-                                                    tray_supported,
-                                                    &palette,
-                                                ) && !draft.tray_mode
-                                                {
-                                                    draft.autostart = false;
-                                                }
-                                            },
-                                        );
-                                        hairline(ui, &palette);
-                                        let autostart_description = if autostart_supported {
-                                            "Launch hidden in the tray when you sign in."
-                                        } else {
-                                            "Only available on Windows."
-                                        };
-                                        setting_row(
-                                            ui,
-                                            "Start with Windows",
-                                            autostart_description,
-                                            &palette,
-                                            |ui| {
-                                                let enabled =
-                                                    draft.tray_mode && autostart_supported;
-                                                if widgets::toggle(
-                                                    ui,
-                                                    &mut draft.autostart,
-                                                    enabled,
-                                                    &palette,
-                                                ) && !enabled
-                                                {
-                                                    draft.autostart = false;
-                                                }
-                                            },
-                                        );
-                                    });
-                                ui.add_space(10.0);
-
-                                widgets::section_label(ui, "STORAGE", &palette);
-                                Frame::NONE
-                                    .fill(palette.bg)
-                                    .stroke(Stroke::new(1.0, palette.border))
-                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing.y = 3.0;
-                                        ui.label(
-                                            RichText::new("Configuration folder")
-                                                .font(theme::medium(12.0))
+                                widgets::section_label(ui, "Appearance", &palette);
+                                ui.add_space(6.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
+                                setting_row(
+                                    ui,
+                                    "Theme",
+                                    "Colors for the app and terminal sessions.",
+                                    &palette,
+                                    |ui| {
+                                        egui::ComboBox::from_id_salt("settings-theme")
+                                            .selected_text(
+                                                RichText::new(theme_name(
+                                                    &theme_options,
+                                                    &draft.theme,
+                                                ))
+                                                .font(theme::regular(12.5))
                                                 .color(palette.fg),
-                                        );
-                                        ui.label(
-                                            RichText::new(&config_dir)
-                                                .font(theme::mono(11.0))
-                                                .color(palette.dim),
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            RichText::new("Encryption key file")
-                                                .font(theme::medium(12.0))
-                                                .color(palette.fg),
-                                        );
-                                        ui.label(
-                                            RichText::new(&key_path)
-                                                .font(theme::mono(11.0))
-                                                .color(palette.dim),
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "Saved passwords are encrypted in hosts.toml with ChaCha20-Poly1305. Keep secrets.key private: anyone who can read it can decrypt the saved passwords.",
-                                                )
-                                                .font(theme::regular(11.0))
-                                                .color(palette.dim),
                                             )
-                                            .wrap(),
-                                        );
-                                    });
-                                ui.add_space(10.0);
-
-                                widgets::section_label(ui, "UPDATES", &palette);
-                                Frame::NONE
-                                    .fill(palette.bg)
-                                    .stroke(Stroke::new(1.0, palette.border))
-                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
-                                        if crate::updater::ui::update_settings_row(
-                                            ui,
-                                            &palette,
-                                            &mut draft.auto_update,
-                                            updater_checking,
-                                        ) {
-                                            check_now = true;
+                                            .width(190.0)
+                                            .show_ui(ui, |ui| {
+                                                for (id, name) in &theme_options {
+                                                    if ui
+                                                        .selectable_label(
+                                                            *id == draft.theme,
+                                                            name,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        chosen_theme = Some(id.clone());
+                                                    }
+                                                }
+                                            });
+                                    },
+                                );
+                                hairline(ui, &palette);
+                                setting_row(
+                                    ui,
+                                    "Terminal text size",
+                                    "Point size used in terminal sessions.",
+                                    &palette,
+                                    |ui| {
+                                        if widgets::icon_button(ui, Icon::Plus, ButtonStyle::Secondary, &palette).clicked() {
+                                            draft.font_size = (draft.font_size + 1.0).min(MAX_TERMINAL_FONT_SIZE);
                                         }
-                                    });
+                                        ui.add_sized(
+                                            [42.0, 30.0],
+                                            egui::Label::new(
+                                                RichText::new(format!("{:.0}", draft.font_size))
+                                                    .font(theme::medium(13.0))
+                                                    .color(palette.fg),
+                                            )
+                                            .selectable(false),
+                                        );
+                                        if widgets::icon_button(ui, Icon::Minus, ButtonStyle::Secondary, &palette).clicked() {
+                                            draft.font_size = (draft.font_size - 1.0).max(MIN_TERMINAL_FONT_SIZE);
+                                        }
+                                    },
+                                );
+                                ui.add_space(16.0);
+
+                                widgets::section_label(ui, "Startup", &palette);
+                                ui.add_space(6.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
+                                let tray_description = if tray_supported {
+                                    "Closing the window keeps ZackSSH and its sessions running in the system tray. Open hosts from the tray menu."
+                                } else {
+                                    "Only available on Windows."
+                                };
+                                setting_row(ui, "Keep running in tray", tray_description, &palette, |ui| {
+                                    if widgets::toggle(ui, &mut draft.tray_mode, tray_supported, &palette) && !draft.tray_mode {
+                                        draft.autostart = false;
+                                    }
+                                });
+                                hairline(ui, &palette);
+                                let autostart_description = if autostart_supported {
+                                    "Launch hidden in the tray when you sign in."
+                                } else {
+                                    "Only available on Windows."
+                                };
+                                setting_row(ui, "Start with Windows", autostart_description, &palette, |ui| {
+                                    let enabled = draft.tray_mode && autostart_supported;
+                                    if widgets::toggle(ui, &mut draft.autostart, enabled, &palette) && !enabled {
+                                        draft.autostart = false;
+                                    }
+                                });
+                                ui.add_space(16.0);
+
+                                widgets::section_label(ui, "Storage", &palette);
+                                ui.add_space(6.0);
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.label(RichText::new("Configuration folder").font(theme::medium(12.0)).color(palette.fg));
+                                ui.label(RichText::new(&config_dir).font(theme::mono(11.0)).color(palette.dim));
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Encryption key file").font(theme::medium(12.0)).color(palette.fg));
+                                ui.label(RichText::new(&key_path).font(theme::mono(11.0)).color(palette.dim));
+                                ui.add_space(8.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Saved passwords are encrypted in hosts.toml with ChaCha20-Poly1305. Keep secrets.key private: anyone who can read it can decrypt the saved passwords.")
+                                            .font(theme::regular(11.0))
+                                            .color(palette.dim),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.add_space(16.0);
+
+                                widgets::section_label(ui, "Updates", &palette);
+                                ui.add_space(6.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
+                                if crate::updater::ui::update_settings_row(ui, &palette, &mut draft.auto_update, updater_checking) {
+                                    check_now = true;
+                                }
                             }
                             SettingsTab::KeyCommands => {
                                 ui.label(
@@ -2728,72 +2549,32 @@ impl ZackApp {
                                     ui.add_space(6.0);
                                 }
                                 let mut remove_row: Option<usize> = None;
+                                let macro_count = draft.macros.len();
                                 for (index, row) in draft.macros.iter_mut().enumerate() {
-                                    Frame::NONE
-                                        .fill(palette.bg)
-                                        .stroke(Stroke::new(1.0, palette.border))
-                                        .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                        .inner_margin(Margin::same(12))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 10.0;
-                                                field_sized(
-                                                    ui,
-                                                    &palette,
-                                                    "Key",
-                                                    &mut row.key,
-                                                    "F3",
-                                                    96.0,
-                                                );
-                                                field_sized(
-                                                    ui,
-                                                    &palette,
-                                                    "Label",
-                                                    &mut row.label,
-                                                    "Optional",
-                                                    170.0,
-                                                );
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        RichText::new("On press")
-                                                            .font(theme::medium(11.5))
-                                                            .color(palette.dim),
-                                                    );
-                                                    ui.add_space(7.0);
-                                                    ui.checkbox(
-                                                        &mut row.newline,
-                                                        RichText::new("Send Enter")
-                                                            .font(theme::regular(12.5))
-                                                            .color(palette.fg),
-                                                    );
-                                                });
-                                                ui.with_layout(
-                                                    Layout::right_to_left(Align::Center),
-                                                    |ui| {
-                                                        if widgets::icon_button_tip(
-                                                            ui,
-                                                            Icon::Trash,
-                                                            "Remove key command",
-                                                            ButtonStyle::Ghost,
-                                                            &palette,
-                                                        )
-                                                        .clicked()
-                                                        {
-                                                            remove_row = Some(index);
-                                                        }
-                                                    },
-                                                );
-                                            });
-                                            field(
-                                                ui,
-                                                &palette,
-                                                "Command",
-                                                &mut row.command,
-                                                "For example: clear",
+                                    ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                        field_sized(ui, &palette, "Key", &mut row.key, "F3", 96.0);
+                                        field_sized(ui, &palette, "Label", &mut row.label, "Optional", 170.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("On press").font(theme::medium(11.5)).color(palette.dim));
+                                            ui.add_space(7.0);
+                                            ui.checkbox(
+                                                &mut row.newline,
+                                                RichText::new("Send Enter").font(theme::regular(12.5)).color(palette.fg),
                                             );
                                         });
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if widgets::icon_button_tip(ui, Icon::Trash, "Remove key command", ButtonStyle::Ghost, &palette).clicked() {
+                                                remove_row = Some(index);
+                                            }
+                                        });
+                                    });
+                                    field(ui, &palette, "Command", &mut row.command, "For example: clear");
+                                    if index + 1 < macro_count {
+                                        hairline(ui, &palette);
+                                    }
                                     ui.add_space(8.0);
                                 }
                                 if let Some(index) = remove_row
@@ -2801,176 +2582,91 @@ impl ZackApp {
                                 {
                                     draft.macros.remove(index);
                                 }
-                                if widgets::button_with_icon(
-                                    ui,
-                                    "Add key command",
-                                    Icon::Plus,
-                                    ButtonStyle::Secondary,
-                                    &palette,
-                                )
-                                .clicked()
-                                {
+                                if widgets::button_with_icon(ui, "Add key command", Icon::Plus, ButtonStyle::Secondary, &palette).clicked() {
                                     let row = MacroRow::blank(&draft.macros);
                                     draft.macros.push(row);
                                 }
                             }
                             SettingsTab::Keychain => {
-                                widgets::section_label(ui, "EXPORT KEYCHAIN", &palette);
-                                Frame::NONE
-                                    .fill(palette.bg)
-                                    .stroke(Stroke::new(1.0, palette.border))
-                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "Write saved data to a single .zackkey file protected by one password. The password is never stored.",
-                                                )
-                                                .font(theme::regular(11.5))
-                                                .color(palette.dim),
-                                            )
-                                            .wrap(),
-                                        );
-                                        ui.checkbox(
-                                            &mut draft.kc_export_keys,
-                                            RichText::new(format!("Keys ({key_count})"))
-                                                .font(theme::regular(12.5))
-                                                .color(palette.fg),
-                                        );
-                                        ui.checkbox(
-                                            &mut draft.kc_export_hosts,
-                                            RichText::new(format!("Hosts ({host_count})"))
-                                                .font(theme::regular(12.5))
-                                                .color(palette.fg),
-                                        );
-                                        ui.checkbox(
-                                            &mut draft.kc_export_passwords,
-                                            RichText::new("Saved passwords")
-                                                .font(theme::regular(12.5))
-                                                .color(palette.fg),
-                                        );
-                                        ui.checkbox(
-                                            &mut draft.kc_export_settings,
-                                            RichText::new("Application settings")
-                                                .font(theme::regular(12.5))
-                                                .color(palette.fg),
-                                        );
-                                        ui.add_space(2.0);
-                                        ui.label(
-                                            RichText::new("Vault password")
-                                                .font(theme::medium(11.5))
-                                                .color(palette.dim),
-                                        );
-                                        widgets::password_edit(
-                                            ui,
-                                            &mut draft.kc_password,
-                                            "At least 8 characters",
-                                            &palette,
-                                        );
-                                        let (score, label) = password_strength(&draft.kc_password);
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            Vec2::new(ui.available_width().min(260.0), 6.0),
-                                            Sense::hover(),
-                                        );
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            CornerRadius::same(3),
-                                            palette.border,
-                                        );
-                                        let mut filled = rect;
-                                        filled.set_width(rect.width() * score);
-                                        ui.painter().rect_filled(
-                                            filled,
-                                            CornerRadius::same(3),
-                                            strength_color(score, &palette),
-                                        );
-                                        ui.label(
-                                            RichText::new(format!("Strength: {label}"))
-                                                .font(theme::regular(11.0))
-                                                .color(palette.dim),
-                                        );
-                                        if !secrets_available {
-                                            ui.label(
-                                                RichText::new(
-                                                    "Encrypted password storage is unavailable, so passwords cannot be exported.",
-                                                )
-                                                .font(theme::regular(11.0))
-                                                .color(palette.warning),
-                                            );
-                                        }
-                                        ui.add_space(2.0);
-                                        if widgets::button_with_icon(
-                                            ui,
-                                            "Export to file…",
-                                            Icon::Plus,
-                                            ButtonStyle::Secondary,
-                                            &palette,
-                                        )
-                                        .clicked()
-                                        {
-                                            export_requested = true;
-                                        }
-                                    });
-                                ui.add_space(12.0);
-                                widgets::section_label(ui, "IMPORT KEYCHAIN", &palette);
-                                Frame::NONE
-                                    .fill(palette.bg)
-                                    .stroke(Stroke::new(1.0, palette.border))
-                                    .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "Merge a .zackkey file into this installation. Existing entries are never overwritten; colliding host names get an -imp suffix.",
-                                                )
-                                                .font(theme::regular(11.5))
-                                                .color(palette.dim),
-                                            )
-                                            .wrap(),
-                                        );
-                                        ui.label(
-                                            RichText::new("Vault password")
-                                                .font(theme::medium(11.5))
-                                                .color(palette.dim),
-                                        );
-                                        widgets::password_edit(
-                                            ui,
-                                            &mut draft.kc_import_password,
-                                            "Password of the .zackkey file",
-                                            &palette,
-                                        );
-                                        ui.checkbox(
-                                            &mut draft.kc_import_apply_settings,
-                                            RichText::new("Apply the file's application settings")
-                                                .font(theme::regular(12.5))
-                                                .color(palette.fg),
-                                        );
-                                        ui.add_space(2.0);
-                                        if widgets::button_with_icon(
-                                            ui,
-                                            "Import from file…",
-                                            Icon::Plus,
-                                            ButtonStyle::Secondary,
-                                            &palette,
-                                        )
-                                        .clicked()
-                                        {
-                                            import_requested = true;
-                                        }
-                                    });
+                                widgets::section_label(ui, "Export keychain", &palette);
+                                ui.add_space(6.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Write saved data to a single .zackkey file protected by one password. The password is never stored.")
+                                            .font(theme::regular(11.5))
+                                            .color(palette.dim),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.checkbox(
+                                    &mut draft.kc_export_keys,
+                                    RichText::new(format!("Keys ({key_count})")).font(theme::regular(12.5)).color(palette.fg),
+                                );
+                                ui.checkbox(
+                                    &mut draft.kc_export_hosts,
+                                    RichText::new(format!("Hosts ({host_count})")).font(theme::regular(12.5)).color(palette.fg),
+                                );
+                                ui.checkbox(
+                                    &mut draft.kc_export_passwords,
+                                    RichText::new("Saved passwords").font(theme::regular(12.5)).color(palette.fg),
+                                );
+                                ui.checkbox(
+                                    &mut draft.kc_export_settings,
+                                    RichText::new("Application settings").font(theme::regular(12.5)).color(palette.fg),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(RichText::new("Vault password").font(theme::medium(11.5)).color(palette.dim));
+                                widgets::password_edit(ui, &mut draft.kc_password, "At least 8 characters", &palette);
+                                let (score, label) = password_strength(&draft.kc_password);
+                                let (rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width().min(260.0), 6.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(rect, CornerRadius::same(3), palette.border);
+                                let mut filled = rect;
+                                filled.set_width(rect.width() * score);
+                                ui.painter().rect_filled(filled, CornerRadius::same(3), strength_color(score, &palette));
+                                ui.label(RichText::new(format!("Strength: {label}")).font(theme::regular(11.0)).color(palette.dim));
+                                if !secrets_available {
+                                    ui.label(
+                                        RichText::new("Encrypted password storage is unavailable, so passwords cannot be exported.")
+                                            .font(theme::regular(11.0))
+                                            .color(palette.warning),
+                                    );
+                                }
+                                ui.add_space(2.0);
+                                if widgets::button(ui, "Export to file…", ButtonStyle::Secondary, &palette).clicked() {
+                                    export_requested = true;
+                                }
+                                ui.add_space(16.0);
+                                widgets::section_label(ui, "Import keychain", &palette);
+                                ui.add_space(6.0);
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Merge a .zackkey file into this installation. Existing entries are never overwritten; colliding host names get an -imp suffix.")
+                                            .font(theme::regular(11.5))
+                                            .color(palette.dim),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.label(RichText::new("Vault password").font(theme::medium(11.5)).color(palette.dim));
+                                widgets::password_edit(ui, &mut draft.kc_import_password, "Password of the .zackkey file", &palette);
+                                ui.checkbox(
+                                    &mut draft.kc_import_apply_settings,
+                                    RichText::new("Apply the file's application settings").font(theme::regular(12.5)).color(palette.fg),
+                                );
+                                ui.add_space(2.0);
+                                if widgets::button(ui, "Import from file…", ButtonStyle::Secondary, &palette).clicked() {
+                                    import_requested = true;
+                                }
                                 if let Some((message, is_error)) = &draft.kc_status {
                                     ui.add_space(8.0);
-                                    let color =
-                                        if *is_error { palette.error } else { palette.success };
+                                    let color = if *is_error { palette.error } else { palette.success };
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(message)
-                                                .font(theme::regular(12.0))
-                                                .color(color),
+                                            RichText::new(message).font(theme::regular(12.0)).color(color),
                                         )
                                         .wrap(),
                                     );
@@ -2986,7 +2682,7 @@ impl ZackApp {
                     ui.add_space(4.0);
                     Frame::NONE
                         .fill(palette.error_soft)
-                        .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                        .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
                         .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -3215,7 +2911,7 @@ impl ZackApp {
                 if let Some(error) = &editor.error {
                     Frame::NONE
                         .fill(palette.error_soft)
-                        .corner_radius(CornerRadius::same(Metrics::RADIUS))
+                        .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
                         .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -3354,7 +3050,7 @@ fn nav_row(ui: &mut Ui, palette: &Palette, icon: Icon, label: &str, selected: bo
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    let radius = CornerRadius::same(Metrics::RADIUS_SM);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     if selected {
         ui.painter().rect(
             rect,
@@ -3397,7 +3093,7 @@ fn session_row(
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let hovered = response.hovered();
-    let radius = CornerRadius::same(Metrics::RADIUS_SM);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     if selected {
         ui.painter().rect(
             rect,
@@ -3460,7 +3156,7 @@ fn session_row(
 /// Estimated height of the sidebar's host list so the sessions section can sit
 /// right below it instead of being pinned to the bottom.
 fn hosts_content_height(favorites: usize, others: usize, empty: bool) -> f32 {
-    const ROW: f32 = 48.0;
+    const ROW: f32 = 44.0;
     const ROW_GAP: f32 = 2.0;
     const LABEL: f32 = 18.0;
     if empty {

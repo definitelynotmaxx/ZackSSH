@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Painter,
-    Pos2, Rect, Shadow, Shape, Stroke, TextStyle, Visuals, vec2,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke,
+    TextStyle, Visuals, vec2,
 };
 use zackssh::config::Theme;
 
@@ -48,13 +48,16 @@ const ANSI_BASE: [(u8, u8, u8); 16] = [
     (0xff, 0xff, 0xff),
 ];
 
-/// Shared corner radii (egui corners are integer pixels).
+/// Corner radii, by role. One radius never applies to every surface at once.
 pub struct Metrics;
 
 impl Metrics {
-    pub const RADIUS_SM: u8 = 6;
-    pub const RADIUS: u8 = 8;
-    pub const RADIUS_LG: u8 = 12;
+    /// Structural surfaces: sidebar, panel splits, status bar, canvas edges.
+    pub const RADIUS_STRUCTURAL: u8 = 2;
+    /// Interactive controls: buttons, inputs, chips, list rows.
+    pub const RADIUS_CONTROL: u8 = 6;
+    /// The overlay layer: modals, menus and popups.
+    pub const RADIUS_OVERLAY: u8 = 10;
     pub const CONTROL_HEIGHT: f32 = 34.0;
 }
 
@@ -250,18 +253,22 @@ impl Palette {
         let towards_light = if dark { Color32::WHITE } else { Color32::BLACK };
         let towards_dark = if dark { Color32::BLACK } else { Color32::WHITE };
 
-        let surface = mix(bg, towards_light, if dark { 0.075 } else { 0.05 });
-        let raised = mix(bg, towards_light, if dark { 0.15 } else { 0.10 });
-        let sidebar = mix(bg, towards_dark, if dark { 0.40 } else { 0.045 });
-        let input = mix(bg, towards_dark, if dark { 0.30 } else { 0.025 });
+        // Flat, neutral surfaces: panels and inputs share one tone, hover is a
+        // touch lighter, and the sidebar sits just above the content background
+        // on dark themes instead of sinking below it.
+        let surface = mix(bg, towards_light, if dark { 0.07 } else { 0.05 });
+        let raised = mix(bg, towards_light, if dark { 0.13 } else { 0.10 });
+        let sidebar =
+            if dark { mix(bg, towards_light, 0.045) } else { mix(bg, towards_dark, 0.045) };
+        let input = surface;
 
         let fg = color(theme.ui.fg);
-        let raw_dim = color(theme.ui.dim);
-        let dim = mix(raw_dim, fg, 0.45);
+        let dim = color(theme.ui.dim);
+        let faint = mix(bg, dim, 0.62);
         let accent = color(theme.ui.accent);
         let error = color(theme.ui.error);
         let warning = color(theme.ui.warning);
-        let border = mix(color(theme.ui.border), fg, 0.18);
+        let border = color(theme.ui.border);
 
         Self {
             dark,
@@ -271,10 +278,10 @@ impl Palette {
             raised,
             input,
             border,
-            border_strong: mix(border, fg, 0.32),
+            border_strong: mix(border, fg, 0.10),
             fg,
             dim,
-            faint: mix(raw_dim, fg, 0.08),
+            faint,
             accent,
             accent_hover: mix(accent, Color32::WHITE, 0.18),
             accent_press: mix(accent, Color32::BLACK, 0.16),
@@ -290,37 +297,6 @@ impl Palette {
             term_fg: color(theme.fg),
             cursor: color(theme.cursor),
         }
-    }
-}
-
-/// Paint the dashboard backdrop: the base fill plus a soft accent glow in the
-/// top-right corner. Call with the full central-panel rect, margins included.
-pub fn paint_background(painter: &Painter, rect: Rect, palette: &Palette) {
-    painter.rect_filled(rect, CornerRadius::ZERO, palette.bg);
-
-    let mut mesh = Mesh::default();
-    let top_right = mix(palette.bg, palette.accent, if palette.dark { 0.10 } else { 0.05 });
-    let bottom_right = mix(palette.bg, palette.accent, if palette.dark { 0.035 } else { 0.02 });
-    mesh.colored_vertex(rect.left_top(), palette.bg);
-    mesh.colored_vertex(rect.right_top(), top_right);
-    mesh.colored_vertex(rect.right_bottom(), bottom_right);
-    mesh.colored_vertex(rect.left_bottom(), palette.bg);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(Shape::mesh(mesh));
-
-    let center = Pos2::new(rect.right() - rect.width() * 0.16, rect.top() + rect.height() * 0.02);
-    let radius = rect.width().max(rect.height()) * 0.62;
-    let alpha = if palette.dark { 3 } else { 2 };
-    let glow = Color32::from_rgba_unmultiplied(
-        palette.accent.r(),
-        palette.accent.g(),
-        palette.accent.b(),
-        alpha,
-    );
-    for step in 0..12u8 {
-        let scale = 0.30 + 0.70 * (f32::from(step) / 12.0);
-        painter.circle_filled(center, radius * scale, glow);
     }
 }
 
@@ -343,15 +319,15 @@ pub fn install(ctx: &egui::Context, theme: &Theme) -> Palette {
     visuals.error_fg_color = palette.error;
     visuals.selection.bg_fill = palette.selection_bg;
     visuals.selection.stroke = Stroke::new(1.0, palette.selection_fg);
-    visuals.window_corner_radius = CornerRadius::same(Metrics::RADIUS_LG);
-    visuals.menu_corner_radius = CornerRadius::same(Metrics::RADIUS);
+    visuals.window_corner_radius = CornerRadius::same(Metrics::RADIUS_OVERLAY);
+    visuals.menu_corner_radius = CornerRadius::same(Metrics::RADIUS_OVERLAY);
     visuals.window_stroke = Stroke::new(1.0, palette.border);
     visuals.window_shadow =
         Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(90) };
     visuals.popup_shadow =
         Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(80) };
 
-    let radius = CornerRadius::same(Metrics::RADIUS);
+    let radius = CornerRadius::same(Metrics::RADIUS_CONTROL);
     let widgets = &mut visuals.widgets;
     widgets.noninteractive.bg_fill = palette.surface;
     widgets.noninteractive.weak_bg_fill = palette.surface;

@@ -376,7 +376,7 @@ impl UpdateUi {
         Frame::NONE
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(14))
+            .corner_radius(CornerRadius::same(Metrics::RADIUS_OVERLAY))
             .inner_margin(Margin::same(20))
             .shadow(egui::Shadow {
                 offset: [0, 12],
@@ -425,7 +425,7 @@ impl UpdateUi {
         Frame::NONE
             .fill(palette.bg)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(Metrics::RADIUS_LG))
+            .corner_radius(CornerRadius::same(Metrics::RADIUS_CONTROL))
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ScrollArea::vertical()

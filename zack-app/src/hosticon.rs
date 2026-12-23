@@ -15,10 +15,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use zackssh::config::Host;
 
-use crate::theme::Palette;
 use crate::widgets::{self, Icon};
 
 /// Built-in icon kinds a host can pick by name.
@@ -215,13 +214,23 @@ impl HostIcons {
         }
     }
 
-    /// Draw `host`'s avatar filling `rect`.
-    pub fn paint(&self, painter: &Painter, rect: Rect, host: &Host, palette: &Palette) {
+    /// Draw `host`'s icon as a small monochrome glyph filling `rect`.
+    ///
+    /// Built-in kinds are drawn in `color`; custom images and favicons are
+    /// shown as-is. No colored background circle is painted.
+    pub fn paint_glyph(&self, painter: &Painter, rect: Rect, host: &Host, color: Color32) {
         match resolve(host) {
-            Source::Kind(kind) => paint_kind(painter, rect, kind, palette),
+            Source::Kind(kind) => widgets::paint_icon(painter, rect, kind.icon(), color),
             Source::Texture { key, fallback } => match self.textures.get(&key) {
-                Some(texture) => paint_texture(painter, rect, texture, palette),
-                None => paint_kind(painter, rect, fallback, palette),
+                Some(texture) => {
+                    painter.image(
+                        texture.id(),
+                        rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                None => widgets::paint_icon(painter, rect, fallback.icon(), color),
             },
         }
     }
@@ -288,49 +297,6 @@ impl HostIcons {
         };
         let _ = image.save_with_format(self.cache_path(domain), image::ImageFormat::Png);
     }
-}
-
-fn paint_kind(painter: &Painter, rect: Rect, kind: IconKind, palette: &Palette) {
-    painter.circle_filled(
-        rect.center(),
-        rect.width().min(rect.height()) * 0.5,
-        palette.accent_soft,
-    );
-    widgets::paint_icon(
-        painter,
-        Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.56)),
-        kind.icon(),
-        palette.accent,
-    );
-}
-
-fn paint_texture(painter: &Painter, rect: Rect, texture: &TextureHandle, palette: &Palette) {
-    let center = rect.center();
-    let radius = rect.width().min(rect.height()) * 0.5;
-    painter.circle_filled(center, radius, palette.raised);
-
-    // Clip the image to the avatar circle with a textured triangle fan, mapping
-    // the texture's inscribed circle onto the avatar.
-    let segments = 48u32;
-    let mut mesh = egui::Mesh { texture_id: texture.id(), ..Default::default() };
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: center,
-        uv: Pos2::new(0.5, 0.5),
-        color: Color32::WHITE,
-    });
-    for i in 0..=segments {
-        let angle = std::f32::consts::TAU * i as f32 / segments as f32;
-        let (sin, cos) = angle.sin_cos();
-        mesh.vertices.push(egui::epaint::Vertex {
-            pos: Pos2::new(center.x + cos * radius, center.y + sin * radius),
-            uv: Pos2::new(0.5 + 0.5 * cos, 0.5 + 0.5 * sin),
-            color: Color32::WHITE,
-        });
-    }
-    for i in 0..segments {
-        mesh.indices.extend_from_slice(&[0, i + 1, i + 2]);
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Decode image bytes into an egui image, or `None` when unsupported.

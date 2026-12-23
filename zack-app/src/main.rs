@@ -5,9 +5,9 @@
 //! ZackSSH desktop - a fast, modern SSH client.
 //!
 //! One window with a persistent sidebar: saved hosts sit above the running
-//! sessions, and the Hosts start page shows an embedded mountain wallpaper.
-//! The native title bar is replaced by a frameless, custom-painted title bar
-//! that follows the active theme.
+//! sessions, and the Hosts start page is a dense, scannable list for managing
+//! saved hosts. The native title bar is replaced by a frameless, custom-painted
+//! title bar that follows the active theme.
 //!
 //! Release builds use the Windows GUI subsystem, so launching `zack-app.exe`
 //! never opens a console window (and never starts the `zack` CLI).
@@ -23,7 +23,6 @@ mod terminal;
 mod theme;
 mod tray;
 mod updater;
-mod wallpaper;
 mod widgets;
 
 use std::path::PathBuf;

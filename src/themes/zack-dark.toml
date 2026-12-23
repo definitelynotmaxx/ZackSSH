@@ -1,8 +1,8 @@
 name = "Zack Dark"
 fg = "#d8dee9"
-bg = "#161821"
-cursor = "#7aa2f7"
-accent = "#7aa2f7"
+bg = "#0d1013"
+cursor = "#4fa377"
+accent = "#4fa377"
 
 palette = [
   "#1b1e2b",
@@ -23,13 +23,13 @@ palette = [
   "#ffffff",
 ]
 
-ui_bg = "#1b1e2b"
-ui_fg = "#c8d0e0"
-ui_dim = "#6b7394"
-ui_accent = "#7aa2f7"
-ui_border = "#343a55"
-ui_selection_bg = "#2e3a5c"
-ui_selection_fg = "#ffffff"
-ui_error = "#f07178"
-ui_success = "#c3e88d"
-ui_warning = "#ffcb6b"
+ui_bg = "#0d1013"
+ui_fg = "#e8eaed"
+ui_dim = "#8b93a1"
+ui_accent = "#4fa377"
+ui_border = "#262b30"
+ui_selection_bg = "#1f2a24"
+ui_selection_fg = "#e8eaed"
+ui_error = "#d9736b"
+ui_success = "#4fa377"
+ui_warning = "#d9a857"
