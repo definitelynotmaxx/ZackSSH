@@ -225,6 +225,8 @@ enum SettingsTab {
     KeyCommands,
     Keychain,
     Plugins,
+    /// A tab contributed by a plugin (index into the current settings tabs).
+    Plugin(usize),
 }
 
 /// Editable row of the key commands tab.
@@ -2380,6 +2382,25 @@ impl ZackApp {
         let updater_checking = self.updater.is_checking();
         let max_scroll = (ctx.content_rect().height() - 240.0).clamp(180.0, 430.0);
 
+        // Plugins that export `render_settings_panel` add their own tab to the
+        // Settings dialog instead of drawing a panel in the sidebar.
+        let hosts = self.host_infos();
+        let plugin_tabs = self.plugins.settings_tabs(&hosts);
+        if let SettingsTab::Plugin(index) = draft.tab
+            && index >= plugin_tabs.len()
+        {
+            draft.tab = SettingsTab::General;
+        }
+        let mut tab_options: Vec<(SettingsTab, &str)> = vec![
+            (SettingsTab::General, "General"),
+            (SettingsTab::KeyCommands, "Key commands"),
+            (SettingsTab::Keychain, "Keychain"),
+            (SettingsTab::Plugins, "Plugins"),
+        ];
+        for (index, tab) in plugin_tabs.iter().enumerate() {
+            tab_options.push((SettingsTab::Plugin(index), tab.label.as_str()));
+        }
+
         let response = egui::Modal::new(Id::unique("zack-settings"))
             .frame(Self::modal_frame(&palette))
             .backdrop_color(Color32::from_black_alpha(130))
@@ -2397,17 +2418,7 @@ impl ZackApp {
                     Vec2::new(560.0, 36.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
-                        widgets::segmented(
-                            ui,
-                            &mut draft.tab,
-                            &[
-                                (SettingsTab::General, "General"),
-                                (SettingsTab::KeyCommands, "Key commands"),
-                                (SettingsTab::Keychain, "Keychain"),
-                                (SettingsTab::Plugins, "Plugins"),
-                            ],
-                            &palette,
-                        );
+                        widgets::segmented(ui, &mut draft.tab, &tab_options, &palette);
                     },
                 );
                 ui.add_space(6.0);
@@ -2674,6 +2685,27 @@ impl ZackApp {
                             }
                             SettingsTab::Plugins => {
                                 self.plugins_ui.tab(ui, &mut self.plugins, &palette);
+                            }
+                            SettingsTab::Plugin(index) => {
+                                if let Some(tab) = plugin_tabs.get(index) {
+                                    widgets::section_label(ui, &tab.name, &palette);
+                                    ui.add_space(4.0);
+                                    match self.plugins.render_settings_panel(&tab.id, &hosts) {
+                                        Some(panel) => plugin_ui::render_panel(
+                                            ui,
+                                            &panel,
+                                            &mut self.plugins,
+                                            &palette,
+                                        ),
+                                        None => {
+                                            ui.label(
+                                                RichText::new("This plugin has nothing to show right now.")
+                                                    .font(theme::regular(12.0))
+                                                    .color(palette.faint),
+                                            );
+                                        }
+                                    }
+                                }
                             }
                         }
                     });

@@ -308,6 +308,14 @@ impl PluginInstance {
         &mut self.store.data_mut().storage
     }
 
+    /// Whether the module exports an item under `name`.
+    ///
+    /// Used to tell plugins that provide a Settings tab from plugins that only
+    /// draw the sidebar panel, without calling a missing hook.
+    pub fn has_export(&mut self, name: &str) -> bool {
+        self.instance.get_export(&mut self.store, name).is_some()
+    }
+
     /// Call a hook that takes no arguments and returns nothing.
     pub fn call_void(&mut self, name: &str) -> CallOutcome {
         let mut out: Option<()> = None;

@@ -111,6 +111,17 @@ pub struct RenderedPanel {
     pub commands: Vec<UiCommand>,
 }
 
+/// A plugin-provided tab in the Settings dialog.
+#[derive(Debug, Clone)]
+pub struct RenderedSettingsTab {
+    /// Plugin id.
+    pub id: String,
+    /// Plugin display name (used as the section heading).
+    pub name: String,
+    /// Tab caption shown in the Settings tab bar.
+    pub label: String,
+}
+
 /// A toolbar button a plugin wants to add.
 #[derive(Debug, Clone)]
 pub struct RenderedToolbar {
@@ -585,6 +596,12 @@ impl PluginManager {
             let Some(instance) = self.ensure_instance(&id, &hosts_json) else {
                 continue;
             };
+            // Plugins that provide a Settings tab belong there, not in the
+            // sidebar. This also keeps older plugins that export both hooks
+            // from appearing twice.
+            if instance.has_export("render_settings_panel") {
+                continue;
+            }
             instance.io_mut().begin_render();
             let outcome = instance.call_void("render_sidebar_panel");
             match outcome {
@@ -604,6 +621,93 @@ impl PluginManager {
         self.collect_effects();
         self.spawn_http_fetches();
         panels
+    }
+
+    /// List the runnable plugins that provide a tab in the Settings dialog.
+    ///
+    /// A plugin opts in by exporting `render_settings_panel`. Its caption comes
+    /// from the optional `settings_tab_label` hook (falling back to the plugin
+    /// name), so plugins can present a short, task-focused tab title.
+    pub fn settings_tabs(&mut self, hosts: &[HostInfo]) -> Vec<RenderedSettingsTab> {
+        let hosts_json = Self::hosts_json(hosts);
+        let ids: Vec<String> =
+            self.registry.runnable().map(|plugin| plugin.id().to_owned()).collect();
+        let mut tabs = Vec::new();
+        let mut disabled: Vec<(String, DisableReason)> = Vec::new();
+        for id in ids {
+            let name = self
+                .registry
+                .get(&id)
+                .map(|plugin| plugin.manifest.name.clone())
+                .unwrap_or_else(|| id.clone());
+            let Some(instance) = self.ensure_instance(&id, &hosts_json) else {
+                continue;
+            };
+            if !instance.has_export("render_settings_panel") {
+                continue;
+            }
+            let (outcome, label) = if instance.has_export("settings_tab_label") {
+                instance.call_string("settings_tab_label")
+            } else {
+                (CallOutcome::Ok, None)
+            };
+            match outcome {
+                CallOutcome::Ok => {
+                    let label = label
+                        .map(|text| text.trim().to_owned())
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| name.clone());
+                    tabs.push(RenderedSettingsTab { id: id.clone(), name, label });
+                }
+                CallOutcome::Skipped(_) => {}
+                CallOutcome::Disabled(reason) => disabled.push((id.clone(), reason)),
+            }
+        }
+        for (id, reason) in disabled {
+            self.disable(&id, reason);
+        }
+        self.collect_effects();
+        tabs
+    }
+
+    /// Render one plugin's Settings tab contents.
+    ///
+    /// Only the selected tab is rendered, so plugins keep their own field and
+    /// click state isolated from the rest of the Settings dialog.
+    pub fn render_settings_panel(
+        &mut self,
+        plugin_id: &str,
+        hosts: &[HostInfo],
+    ) -> Option<RenderedPanel> {
+        let hosts_json = Self::hosts_json(hosts);
+        let name = self
+            .registry
+            .get(plugin_id)
+            .map(|plugin| plugin.manifest.name.clone())
+            .unwrap_or_else(|| plugin_id.to_owned());
+        let (outcome, commands) = {
+            let instance = self.ensure_instance(plugin_id, &hosts_json)?;
+            instance.io_mut().begin_render();
+            let outcome = instance.call_void("render_settings_panel");
+            (outcome, instance.io().commands.clone())
+        };
+        let panel = match outcome {
+            CallOutcome::Ok => {
+                if commands.is_empty() {
+                    None
+                } else {
+                    Some(RenderedPanel { id: plugin_id.to_owned(), name, commands })
+                }
+            }
+            CallOutcome::Skipped(_) => None,
+            CallOutcome::Disabled(reason) => {
+                self.disable(plugin_id, reason);
+                None
+            }
+        };
+        self.collect_effects();
+        self.spawn_http_fetches();
+        panel
     }
 
     /// Call `on_connect(host_id)` on every runnable plugin.
@@ -871,6 +975,60 @@ mod tests {
             Some("https://api.github.com/repos/example/cool/releases/tags/v1.2.0")
         );
         assert!(github_release_api_url("https://gitlab.com/x/y", "1.0.0").is_none());
+    }
+
+    #[test]
+    fn plugins_with_settings_panels_move_out_of_the_sidebar() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = PluginPaths::new(dir.path());
+        paths.ensure_dirs().unwrap();
+        let mut manager = PluginManager::new(paths, PluginLimits::default(), None);
+
+        let manifest = PluginManifest {
+            id: "com.example.settings".to_owned(),
+            name: "Settings Plugin".to_owned(),
+            version: "1.0.0".to_owned(),
+            author: "a".to_owned(),
+            description: "d".to_owned(),
+            min_host_version: "0.0.0".to_owned(),
+            wasm_entry: "plugin.wasm".to_owned(),
+            icon: None,
+            capabilities: Vec::new(),
+            pricing: Pricing::Free,
+        };
+        // Exports both panel hooks plus a custom Settings tab caption. The host
+        // must prefer the Settings tab and suppress the sidebar panel.
+        let wat = r#"
+            (module
+              (import "host" "host_label" (func $label (param i32 i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 64) "sidebar")
+              (data (i32.const 96) "settings")
+              (data (i32.const 128) "\0c\00\00\00Theme Editor")
+              (func (export "render_sidebar_panel")
+                (call $label (i32.const 64) (i32.const 7)))
+              (func (export "render_settings_panel")
+                (call $label (i32.const 96) (i32.const 8)))
+              (func (export "settings_tab_label") (result i32)
+                (i32.const 128)))
+        "#;
+        manager.install_local(manifest, wat.as_bytes(), GrantedCapabilities::new()).unwrap();
+        let hosts: Vec<HostInfo> = Vec::new();
+        manager.load_enabled(&hosts);
+
+        assert!(
+            manager.render_panels(&hosts).is_empty(),
+            "a plugin with a Settings tab must not draw in the sidebar"
+        );
+
+        let tabs = manager.settings_tabs(&hosts);
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].id, "com.example.settings");
+        assert_eq!(tabs[0].name, "Settings Plugin");
+        assert_eq!(tabs[0].label, "Theme Editor");
+
+        let panel = manager.render_settings_panel(&tabs[0].id, &hosts).expect("panel");
+        assert_eq!(panel.commands, vec![UiCommand::Label("settings".to_owned())]);
     }
 
     #[test]
